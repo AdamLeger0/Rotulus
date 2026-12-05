@@ -1,0 +1,167 @@
+# Rotulus Controller Configuration (Exanima + Veliathon/UnofficialExanimaMPMod)
+# Stored persistently in %APPDATA%\ExanimaCoop\controller\config.toml so mod
+# updates replacing gui/game-files/ never overwrite your controller settings.
+
+schema_version = 1
+
+[backend]
+# "auto" tries XInput first, then SDL2 (if SDL2.dll is present), then noop.
+driver = "auto"
+controller_index = 0
+sdl2_dll_path = ""
+poll_reconnect_ms = 750
+
+[target]
+# Strictly scoped to the local player's Exanima window.
+process_names = ["Exanima.exe"]
+# Never inject gameplay inputs when the co-op launcher or Steam Overlay is focused.
+excluded_process_names = [
+  "Exanima Co-op.exe",
+  "python.exe",
+  "pythonw.exe",
+  "GameOverlayUI.exe",
+]
+attach_delay_ms = 750
+
+[timing]
+tick_rate_hz = 120
+idle_poll_hz = 10
+max_catchup_ticks = 2
+high_res_timer = true
+
+[sticks.left]
+inner_deadzone = 0.16
+outer_deadzone = 0.94
+curve = "power"
+exponent = 1.4
+smoothing_mode = "ema"
+smoothing_alpha = 0.65
+one_euro_min_cutoff = 4.0
+one_euro_beta = 0.05
+invert_x = false
+invert_y = false
+
+[sticks.right]
+inner_deadzone = 0.12
+outer_deadzone = 0.95
+curve = "s_curve"
+exponent = 1.7
+smoothing_mode = "one_euro"
+smoothing_alpha = 0.55
+one_euro_min_cutoff = 3.2
+one_euro_beta = 0.08
+invert_x = false
+invert_y = false
+
+[triggers.left]
+press_threshold = 0.28
+release_threshold = 0.15
+
+[triggers.right]
+press_threshold = 0.25
+release_threshold = 0.12
+
+[movement]
+# "wasd_8way" drives character-relative WASD steps; "cursor_guided" holds RMB at walk/run radius in exploration.
+mode = "wasd_8way"
+sector_hysteresis_deg = 6.0
+engage_threshold = 0.20
+sprint_threshold = 0.85
+walk_radius_px = 95
+run_radius_px = 240
+
+[cursor]
+# "orbital_tether" keeps the weapon/aim cursor on a controllable ellipse around the character in combat.
+combat_mode = "orbital_tether"
+dispatch_mode = "relative_servo"
+orbit_radius_x_px = 190
+orbit_radius_y_px = 150
+center_offset_x_px = 0
+center_offset_y_px = -24
+servo_gain = 0.55
+servo_max_step_px = 36
+free_speed_px_per_sec = 950.0
+ui_speed_px_per_sec = 780.0
+client_margin_px = 12
+
+[combat]
+overhead_tap_ms = 45
+overhead_gap_ms = 45
+thrust_alt_lead_ms = 20
+camera_orbit_speed_px_per_sec = 720.0
+crouch_toggle = false
+use_scancodes = true
+
+[bindings.gameplay]
+swing = "RT"
+move_to_cursor = "LT"
+overhead_strike = "RB"
+thrust_strike = "LB"
+toggle_combat = "Y"
+crouch = "B"
+inventory = "BACK"
+center_camera = "RIGHT_THUMB"
+camera_orbit_hold = "LEFT_THUMB"
+interact = "A"
+pause_menu = "START"
+quick_slot_1 = "DPAD_LEFT"
+quick_slot_2 = "DPAD_RIGHT"
+suspend_chord = "BACK+START"
+
+[bindings.ui]
+left_click = "A"
+right_click = "X"
+back = "B"
+scroll_up = "LB"
+scroll_down = "RB"
+exit_ui_mode = "BACK"
+
+[bindings.keys]
+move_up = "W"
+move_left = "A"
+move_down = "S"
+move_right = "D"
+toggle_combat = "TAB"
+crouch = "X"
+inventory = "I"
+center_camera = "V"
+thrust_modifier = "LMENU"
+pause = "ESCAPE"
+quick_slot_1 = "1"
+quick_slot_2 = "2"
+chat_open = ["RETURN", "T"]
+chat_close = ["RETURN", "ESCAPE"]
+
+[focus]
+require_foreground = true
+suspend_on_chat_keys = true
+auto_ui_mode_on_inventory = true
+auto_ui_mode_on_unclipped_cursor = false
+chat_open_keys = ["RETURN", "T"]
+chat_close_keys = ["RETURN", "ESCAPE"]
+release_all_on_focus_loss = true
+
+[deduplication]
+# "auto" detects Steam Input / external remappers and yields or suppresses duplicate synthetic inputs.
+mode = "auto"
+correlation_window_ms = 45
+conflict_threshold = 3
+conflict_decay_s = 2.0
+known_remappers = ["DS4Windows.exe", "reWASD.exe", "JoyToKey.exe", "antimicrox.exe"]
+
+[deduplication.owned_channels]
+movement = true
+cursor = true
+combat = true
+camera = true
+ui = true
+
+[coop_safety]
+never_modify_game_files = true
+verify_mod_payload_untouched = true
+mod_dir = ""
+
+[logging]
+level = "INFO"
+file_enabled = true
+max_bytes = 2097152

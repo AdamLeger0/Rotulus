@@ -6,6 +6,7 @@ import json
 import os
 import tomllib
 from dataclasses import asdict, dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -511,15 +512,62 @@ def load_config(path: Path) -> ControllerConfig:
     return cfg
 
 
+def _format_toml_value(value: Any) -> str:
+    """Format a scalar or homogeneous list value as TOML."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_format_toml_value(item) for item in value) + "]"
+    raise TypeError(f"Unsupported TOML value type: {type(value).__name__}")
+
+
+def _emit_toml_section(data: dict[str, Any], prefix: str, lines: list[str]) -> None:
+    scalars: list[tuple[str, Any]] = []
+    tables: list[tuple[str, dict[str, Any]]] = []
+    for key, val in data.items():
+        if isinstance(val, dict):
+            tables.append((key, val))
+        else:
+            scalars.append((key, val))
+
+    if prefix and scalars:
+        if lines:
+            lines.append("")
+        lines.append(f"[{prefix}]")
+
+    for key, val in scalars:
+        lines.append(f"{key} = {_format_toml_value(val)}")
+
+    for key, subtable in tables:
+        sub_prefix = f"{prefix}.{key}" if prefix else key
+        _emit_toml_section(subtable, sub_prefix, lines)
+
+
+def _serialize_toml(data: dict[str, Any]) -> str:
+    """Serialize a nested configuration dictionary into valid TOML."""
+    lines: list[str] = []
+    _emit_toml_section(data, "", lines)
+    return "\n".join(lines) + "\n"
+
+
 def default_config_toml_text() -> str:
     """Return the canonical commented default TOML configuration."""
+    try:
+        packaged = resources.files("rotulus").joinpath("default_config.toml")
+        if packaged.is_file():
+            return packaged.read_text(encoding="utf-8")
+    except (FileNotFoundError, ModuleNotFoundError, OSError):
+        pass
+
     repo_default = Path(__file__).resolve().parent.parent / "config" / "default_config.toml"
     if repo_default.is_file():
         return repo_default.read_text(encoding="utf-8")
 
-    # Fallback serialized TOML if package is installed without config/ data files.
-    cfg = ControllerConfig()
-    return json.dumps(asdict(cfg), indent=2)
+    return _serialize_toml(asdict(ControllerConfig()))
 
 
 def ensure_default_config(path: Path, force: bool = False) -> Path:

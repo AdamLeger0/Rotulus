@@ -11,6 +11,7 @@ import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from rotulus import __version__
 from rotulus.backends import RecordingDispatcher, create_backend
 from rotulus.backends.win32_dispatch import Win32SendInputDispatcher
 from rotulus.config import ConfigValidationError, ensure_default_config, load_config
@@ -184,6 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="rotulus",
         description="Out-of-process controller support for Exanima and UnofficialExanimaMPMod.",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init-config", help="Write default update-safe config to %%APPDATA%%\\ExanimaCoop\\controller.")

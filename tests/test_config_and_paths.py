@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import tomllib
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import asdict
 from pathlib import Path
 
-from rotulus.config import ConfigValidationError, ensure_default_config, load_config
+from rotulus.__main__ import main as cli_main
+from rotulus.config import (
+    ConfigValidationError,
+    ControllerConfig,
+    _serialize_toml,
+    default_config_toml_text,
+    ensure_default_config,
+    load_config,
+)
 from rotulus.paths import is_unsafe_mod_payload_path, resolve_config_path, resolve_log_path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -142,6 +153,40 @@ tick_rate_hz = 1000
             self.assertIn("release_threshold", msg)
             self.assertIn("NOT_A_REAL_KEY", msg)
             self.assertIn("tick_rate_hz", msg)
+
+    def test_packaged_default_config_matches_repo_and_loads(self) -> None:
+        repo_default = REPO_ROOT / "config" / "default_config.toml"
+        pkg_default = REPO_ROOT / "rotulus" / "default_config.toml"
+        self.assertTrue(pkg_default.is_file())
+        self.assertEqual(pkg_default.read_text(encoding="utf-8"), repo_default.read_text(encoding="utf-8"))
+
+        text = default_config_toml_text()
+        parsed = tomllib.loads(text)
+        self.assertEqual(parsed["schema_version"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text(text, encoding="utf-8")
+            cfg = load_config(cfg_path)
+            self.assertEqual(cfg.timing.tick_rate_hz, 120)
+
+    def test_toml_serializer_fallback_roundtrips(self) -> None:
+        serialized = _serialize_toml(asdict(ControllerConfig()))
+        parsed = tomllib.loads(serialized)
+        self.assertEqual(parsed["schema_version"], 1)
+        self.assertIs(parsed["timing"]["high_res_timer"], True)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "fallback.toml"
+            cfg_path.write_text(serialized, encoding="utf-8")
+            cfg = load_config(cfg_path)
+            self.assertEqual(cfg, ControllerConfig())
+
+    def test_cli_version_flag(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                cli_main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn("rotulus 0.1.0", buf.getvalue())
 
 
 if __name__ == "__main__":
