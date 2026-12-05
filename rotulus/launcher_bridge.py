@@ -85,7 +85,15 @@ def inspect_coop_mod_dir(mod_dir: Path) -> ModLayoutReport:
     )
 
 
-def launch_coop_launcher(mod_dir: Path) -> subprocess.Popen[bytes]:
+def resolve_mod_dir(explicit_mod_dir: str | None, configured_mod_dir: str | None = None) -> Path | None:
+    """Resolve the UnofficialExanimaMPMod directory from CLI flag or config."""
+    for candidate in (explicit_mod_dir, configured_mod_dir):
+        if candidate is not None and candidate.strip():
+            return Path(candidate).expanduser()
+    return None
+
+
+def launch_coop_launcher(mod_dir: Path, extra_args: list[str] | None = None) -> subprocess.Popen[bytes]:
     """Start ``Exanima Co-op.exe`` cleanly as an independent child process.
 
     Rotulus never patches, wraps, or intercepts ``coop_launcher.dll``,
@@ -96,4 +104,5 @@ def launch_coop_launcher(mod_dir: Path) -> subprocess.Popen[bytes]:
     if not report.launcher_exe_present:
         raise FileNotFoundError(f"Co-op launcher executable not found at: {exe_path}")
 
-    return subprocess.Popen([str(exe_path)], cwd=str(report.mod_dir))
+    cmd = [str(exe_path), *(extra_args or [])]
+    return subprocess.Popen(cmd, cwd=str(report.mod_dir))

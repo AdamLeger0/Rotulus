@@ -51,7 +51,7 @@ Optional installer flags (when running the downloaded script locally):
 .\install.ps1 -ModDir "C:\Path\To\ExanimaCoop" -DesktopShortcut
 ```
 
-Other supported flags: `-InstallDir`, `-Ref`, `-NoPath`, `-NoShortcuts`, `-ForceConfig`, `-NonInteractive`.
+Other supported flags: `-InstallDir`, `-Ref`, `-AutoStart`, `-NoPath`, `-NoShortcuts`, `-ForceConfig`, `-NonInteractive`.
 
 ### Option 2: Download ZIP & Double-Click Installer
 
@@ -92,31 +92,44 @@ python -m rotulus --help
 
 ---
 
-## Quick Start & Usage
+## How to Use (Steam & Co-op Mod)
 
 > If you just installed via Option 1 or 2 and `rotulus` isn't recognized in an already-open terminal, open a new terminal window (or use the **Start Rotulus** Start Menu shortcut).
 
-### Single-Player *Exanima*
+### 1. Regular Steam *Exanima* (Steam Launch Option)
+
+Run `rotulus steam-launch-option` (also printed at the end of `install.ps1`), then paste the printed line into:
+**Steam -> *Exanima* -> Properties -> General -> Launch Options**.
+
+- Launches Rotulus silently (`pythonw.exe`, no extra console window) whenever you hit **Play** in Steam.
+- Forwards all Steam arguments (including Steam Join invites) verbatim to `Exanima.exe`.
+- Stops automatically as soon as you exit *Exanima*.
+
+### 2. `Veliathon/UnofficialExanimaMPMod` (`Exanima Co-op.exe`)
+
+- **Option A — Automatic for Everything (Recommended):**
+  Run `rotulus autostart enable` (or pass `-AutoStart` to `install.ps1`). Rotulus runs silently in the background on Windows sign-in (`10 Hz` idle, zero inputs) and attaches automatically whether you launch *Exanima* from Steam, `Exanima Co-op.exe`, or a Steam co-op join invite. (Turn off anytime with `rotulus autostart disable`.)
+- **Option B — On-Demand Co-op Launcher:**
+  ```powershell
+  # Verify controller + UnofficialExanimaMPMod layout (read-only check)
+  rotulus diagnose --mod-dir "C:\Path\To\ExanimaCoop"
+
+  # Launch Exanima Co-op.exe and the Rotulus sidecar together
+  rotulus launch-coop --mod-dir "C:\Path\To\ExanimaCoop" --start-sidecar --exit-when-done
+  ```
+  (If you set `coop_safety.mod_dir` in `config.toml`, you can omit `--mod-dir`.)
+
+### 3. Manual / Standalone Sidecar
 
 ```powershell
-# 1. Check connected controller, focus probe, and Steam Input status
 rotulus diagnose
-
-# 2. Start the controller sidecar (or use Start Menu -> Rotulus -> Start Rotulus)
 rotulus run
 ```
 
-Launch *Exanima* as normal. Rotulus stays idle until `Exanima.exe` is focused, and automatically releases all held inputs when you Alt-Tab or open Steam Overlay.
+### Multiplayer & Mixed-Lobby Safety Guarantee
 
-### Co-op with `Veliathon/UnofficialExanimaMPMod`
-
-```powershell
-# 1. Verify controller + UnofficialExanimaMPMod layout (read-only check)
-rotulus diagnose --mod-dir "C:\Path\To\ExanimaCoop"
-
-# 2. Launch Exanima Co-op.exe and the Rotulus sidecar together
-rotulus launch-coop --mod-dir "C:\Path\To\ExanimaCoop" --start-sidecar
-```
+- **Safe with players who do NOT have Rotulus:** Rotulus only sends local inputs (`SendInput`) to the local game window. It does not modify `Exanima.exe`, UEMM's `winmm.dll`, `exanima_coop.dll`, `coop_launcher.dll`, `steamjoin.py`, `handoff.py`, or UEMM network traffic. Other players do not need Rotulus to join a UEMM session.
+- **No duplicate sidecars:** A Win32 mutex (`Local\RotulusSidecarMutex`) ensures that even if you have both background auto-start and the Steam Launch Option enabled at the same time, only one Rotulus input loop runs.
 
 ### Configuration
 

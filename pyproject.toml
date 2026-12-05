@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rotulus"
-version = "0.1.0"
+version = "0.2.0"
 description = "Out-of-process controller support sidecar for Exanima compatible with Veliathon/UnofficialExanimaMPMod."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -67,6 +67,12 @@ try {
                 Write-Host "Removed Desktop shortcut: $lnkPath"
             }
         }
+
+        $startupShortcut = Join-Path ([Environment]::GetFolderPath("Startup")) "Rotulus Background Sidecar.lnk"
+        if (Test-Path -LiteralPath $startupShortcut) {
+            Remove-Item -LiteralPath $startupShortcut -Force
+            Write-Host "Removed Startup shortcut: $startupShortcut"
+        }
     }
 
     if (Test-Path -LiteralPath $InstallDir) {
@@ -90,6 +96,7 @@ try {
     }
 
     Write-Host "Rotulus uninstalled cleanly." -ForegroundColor Green
+    Write-Host "If you set a Steam Launch Option for Exanima, remember to clear it in Steam -> Properties -> Launch Options." -ForegroundColor Yellow
 }
 catch {
     Write-Host "ERROR: $_" -ForegroundColor Red

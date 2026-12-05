@@ -7,6 +7,7 @@ param(
     [switch]$NoShortcuts,
     [switch]$DesktopShortcut,
     [switch]$ForceConfig,
+    [switch]$AutoStart,
     [switch]$NonInteractive
 )
 
@@ -183,7 +184,8 @@ function New-WindowsShortcut {
         [string]$TargetPath,
         [string]$Arguments = "",
         [string]$WorkingDirectory = "",
-        [string]$Description = ""
+        [string]$Description = "",
+        [int]$WindowStyle = 1
     )
 
     $shortcut = $Shell.CreateShortcut($ShortcutPath)
@@ -197,6 +199,7 @@ function New-WindowsShortcut {
     if (-not [string]::IsNullOrWhiteSpace($Description)) {
         $shortcut.Description = $Description
     }
+    $shortcut.WindowStyle = $WindowStyle
     $shortcut.Save()
 }
 
@@ -346,7 +349,7 @@ if __name__ == "__main__":
     $launchCoopCmdPath = $null
     if (-not [string]::IsNullOrWhiteSpace($ModDir)) {
         $launchCoopCmdPath = Join-Path $binDir "rotulus-launch-coop.cmd"
-        $launchCoopCmdContent = "@echo off`r`nsetlocal`r`ntitle Rotulus + Exanima Co-op`r`ncall `"%~dp0rotulus.cmd`" launch-coop --mod-dir `"$ModDir`" --start-sidecar`r`nif errorlevel 1 pause`r`n"
+        $launchCoopCmdContent = "@echo off`r`nsetlocal`r`ntitle Rotulus + Exanima Co-op`r`ncall `"%~dp0rotulus.cmd`" launch-coop --mod-dir `"$ModDir`" --start-sidecar --exit-when-done`r`nif errorlevel 1 pause`r`n"
         Set-Content -LiteralPath $launchCoopCmdPath -Value $launchCoopCmdContent -Encoding ASCII
     }
 
@@ -446,6 +449,34 @@ if __name__ == "__main__":
         Write-Host "Created Start Menu shortcuts in: $startMenuDir"
     }
 
+    $shouldEnableAutoStart = $AutoStart.IsPresent
+    if ((-not $shouldEnableAutoStart) -and (-not $NonInteractive) -and (-not $NoShortcuts)) {
+        $autoReply = Read-Host "Start Rotulus automatically in the background when you sign in to Windows (works automatically for both Steam and Exanima Co-op.exe)? [y/N]"
+        if (-not [string]::IsNullOrWhiteSpace($autoReply) -and ($autoReply.Trim().ToLowerInvariant() -in @("y", "yes"))) {
+            $shouldEnableAutoStart = $true
+        }
+    }
+
+    if ($shouldEnableAutoStart -and (-not $NoShortcuts)) {
+        $pyDir = Split-Path -Parent $pythonInfo.Executable
+        $pywCandidate = Join-Path $pyDir "pythonw.exe"
+        $pywExe = if (Test-Path -LiteralPath $pywCandidate) { $pywCandidate } else { $pythonInfo.Executable }
+        $startupDir = [Environment]::GetFolderPath("Startup")
+        New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
+        $startupShell = New-Object -ComObject WScript.Shell
+        $startupShortcut = Join-Path $startupDir "Rotulus Background Sidecar.lnk"
+        New-WindowsShortcut -Shell $startupShell `
+            -ShortcutPath $startupShortcut `
+            -TargetPath $pywExe `
+            -Arguments "`"$cliPyPath`" run" `
+            -WorkingDirectory $pyDir `
+            -Description "Rotulus controller sidecar (background)" `
+            -WindowStyle 7
+        Write-Host "Enabled background auto-start shortcut: $startupShortcut"
+    }
+
+    $steamLaunchOption = (& $rotulusCmdPath "steam-launch-option" | Select-Object -Last 1).ToString().Trim()
+
     $cfgDisplay = if (-not [string]::IsNullOrWhiteSpace($env:ROTULUS_CONFIG_PATH)) {
         $env:ROTULUS_CONFIG_PATH
     } else {
@@ -457,10 +488,14 @@ if __name__ == "__main__":
     Write-Host "  Install folder : $InstallDir"
     Write-Host "  Config file    : $cfgDisplay"
     Write-Host ""
+    Write-Host "Steam Launch Option (paste into Steam -> Exanima -> Properties -> Launch Options):" -ForegroundColor Cyan
+    Write-Host "  $steamLaunchOption"
+    Write-Host ""
     Write-Host "Next steps:" -ForegroundColor Cyan
     Write-Host "  rotulus diagnose"
     Write-Host "  rotulus run"
-    Write-Host "  rotulus launch-coop --mod-dir `"C:\Path\To\ExanimaCoop`" --start-sidecar"
+    Write-Host "  rotulus launch-coop --mod-dir `"C:\Path\To\ExanimaCoop`" --start-sidecar --exit-when-done"
+    Write-Host "  rotulus autostart enable"
     if (-not $NoPath) {
         Write-Host ""
         Write-Host "Note: If 'rotulus' is not recognized in an already-open terminal, open a new terminal window." -ForegroundColor Yellow
