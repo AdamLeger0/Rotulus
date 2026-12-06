@@ -1,0 +1,5 @@
+LIBRARY rotulus_controller
+EXPORTS
+    RotulusStart @1
+    RotulusStop @2
+    RotulusProbeController @3

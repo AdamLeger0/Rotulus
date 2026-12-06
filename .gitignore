@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+native/build/
+native/generated/
+*.obj
+*.exp
+*.lib
+*.pdb
+*.tmp
+dist/RotulusManager/

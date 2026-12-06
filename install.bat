@@ -15,3 +15,4 @@ if "%NON_INTERACTIVE%"=="0" (
 )
 
 exit /b %RC%
+

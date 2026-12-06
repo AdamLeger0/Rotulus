@@ -1,141 +1,132 @@
 [CmdletBinding()]
 param(
+    [string]$GameDir = "",
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Rotulus"),
-    [string]$ModDir = "",
     [string]$Ref = "main",
+    [switch]$SkipManager,
     [switch]$NoPath,
     [switch]$NoShortcuts,
     [switch]$DesktopShortcut,
-    [switch]$ForceConfig,
-    [switch]$AutoStart,
     [switch]$NonInteractive
 )
 
 $ErrorActionPreference = "Stop"
 $isRemoteIex = [string]::IsNullOrWhiteSpace($PSCommandPath)
 
-function Test-UnsafeInstallDir {
-    param([string]$TargetDir)
-
-    $full = [System.IO.Path]::GetFullPath($TargetDir)
-    $lower = $full.ToLowerInvariant()
-    if ($lower -match '(^|[\\/])game-files([\\/]|$)') {
-        return "Refusing to install inside protected game-files directory: $full"
+function Find-SteamExanimaFolder {
+    $steamRoots = New-Object System.Collections.Generic.List[string]
+    foreach ($regPath in @(
+        "HKCU:\Software\Valve\Steam",
+        "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam",
+        "HKLM:\SOFTWARE\Valve\Steam"
+    )) {
+        if (Test-Path $regPath) {
+            try {
+                $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+                foreach ($val in @($props.SteamPath, $props.InstallPath)) {
+                    if (-not [string]::IsNullOrWhiteSpace($val) -and (Test-Path -LiteralPath $val)) {
+                        $steamRoots.Add($val)
+                    }
+                }
+            }
+            catch { }
+        }
     }
 
-    $protectedFiles = @("Exanima.exe", "winmm.dll", "exanima_coop.dll", "coop_launcher.dll")
-    foreach ($name in $protectedFiles) {
-        if (Test-Path -LiteralPath (Join-Path $full $name)) {
-            return "Refusing to install into game or co-op mod directory containing $name`: $full"
+    $libRoots = New-Object System.Collections.Generic.List[string]
+    foreach ($root in $steamRoots) {
+        if (-not $libRoots.Contains($root)) { $libRoots.Add($root) }
+        $vdf = Join-Path $root "steamapps\libraryfolders.vdf"
+        if (Test-Path -LiteralPath $vdf) {
+            $text = Get-Content -LiteralPath $vdf -Raw -ErrorAction SilentlyContinue
+            foreach ($m in [regex]::Matches($text, '"path"\s+"([^"]+)"')) {
+                $p = $m.Groups[1].Value -replace '\\\\', '\'
+                if (-not [string]::IsNullOrWhiteSpace($p) -and -not $libRoots.Contains($p)) {
+                    $libRoots.Add($p)
+                }
+            }
+        }
+    }
+
+    foreach ($lib in $libRoots) {
+        $cand = Join-Path $lib "steamapps\common\Exanima"
+        if (Test-Path -LiteralPath (Join-Path $cand "Exanima.exe")) {
+            return $cand
         }
     }
     return $null
 }
 
-function Probe-PythonCandidate {
-    param(
-        [string]$Executable,
-        [string[]]$PrefixArgs = @()
-    )
-
-    $probeCode = "import sys; print('{}.{}.{}|{}'.format(sys.version_info[0], sys.version_info[1], sys.version_info[2], sys.executable))"
-    $oldEap = $ErrorActionPreference
+function Test-IsRotulusOpenGLProxy {
+    param([string]$DllPath)
+    if (-not (Test-Path -LiteralPath $DllPath)) { return $false }
     try {
-        $ErrorActionPreference = "Continue"
-        $output = & $Executable @PrefixArgs -c $probeCode 2>$null
-        $exitCode = $LASTEXITCODE
+        $bytes = [System.IO.File]::ReadAllBytes($DllPath)
+        $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+        return $ascii.Contains("RotulusProxyInfo")
     }
     catch {
-        return $null
-    }
-    finally {
-        $ErrorActionPreference = $oldEap
-    }
-
-    if ($exitCode -ne 0 -or -not $output) {
-        return $null
-    }
-
-    $line = ($output | Select-Object -Last 1).ToString().Trim()
-    if ($line -notmatch '^(\d+)\.(\d+)\.(\d+)\|(.+)$') {
-        return $null
-    }
-
-    $major = [int]$Matches[1]
-    $minor = [int]$Matches[2]
-    $versionText = "$major.$minor.$($Matches[3])"
-    $resolvedExe = $Matches[4].Trim()
-
-    if ($resolvedExe -like "*WindowsApps*") {
-        return $null
-    }
-    if (($major -lt 3) -or ($major -eq 3 -and $minor -lt 11)) {
-        return $null
-    }
-    if (-not (Test-Path -LiteralPath $resolvedExe)) {
-        return $null
-    }
-
-    return [PSCustomObject]@{
-        Executable = $resolvedExe
-        Version    = $versionText
+        return $false
     }
 }
 
 function Find-Python311Plus {
     $candidates = New-Object System.Collections.Generic.List[object]
-
     $pyCmd = Get-Command "py" -ErrorAction SilentlyContinue
     if ($pyCmd -and ($pyCmd.Source -notlike "*WindowsApps*")) {
         $candidates.Add(@{ Exe = $pyCmd.Source; Args = @("-3") })
     }
-
-    foreach ($cmdName in @("python", "python3")) {
-        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+    foreach ($name in @("python", "python3")) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd -and ($cmd.Source -notlike "*WindowsApps*")) {
             $candidates.Add(@{ Exe = $cmd.Source; Args = @() })
         }
     }
-
-    $globRoots = @(
+    foreach ($pattern in @(
         (Join-Path $env:LOCALAPPDATA "Programs\Python\Python3*\python.exe"),
         (Join-Path $env:ProgramFiles "Python3*\python.exe")
-    )
-    foreach ($pattern in $globRoots) {
-        $pyFiles = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | Sort-Object FullName -Descending
-        foreach ($item in $pyFiles) {
+    )) {
+        foreach ($item in (Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)) {
             $candidates.Add(@{ Exe = $item.FullName; Args = @() })
         }
     }
 
+    $probeCode = "import sys; print('{}.{}|{}'.format(sys.version_info[0], sys.version_info[1], sys.executable))"
     foreach ($cand in $candidates) {
-        $found = Probe-PythonCandidate -Executable $cand.Exe -PrefixArgs $cand.Args
-        if ($null -ne $found) {
-            return $found
+        $oldEap = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = "Continue"
+            $out = & $cand.Exe @($cand.Args) -c $probeCode 2>$null
+            $rc = $LASTEXITCODE
+        }
+        catch {
+            $rc = 1
+        }
+        finally {
+            $ErrorActionPreference = $oldEap
+        }
+        if ($rc -eq 0 -and $out) {
+            $line = ($out | Select-Object -Last 1).ToString().Trim()
+            if ($line -match '^(\d+)\.(\d+)\|(.+)$') {
+                $maj = [int]$Matches[1]; $min = [int]$Matches[2]; $exe = $Matches[3].Trim()
+                if ($exe -notlike "*WindowsApps*" -and (($maj -gt 3) -or ($maj -eq 3 -and $min -ge 11)) -and (Test-Path -LiteralPath $exe)) {
+                    return [PSCustomObject]@{ Executable = $exe; Version = "$maj.$min" }
+                }
+            }
         }
     }
     return $null
 }
 
 function Copy-DirectoryFiltered {
-    param(
-        [string]$SourceDir,
-        [string]$DestDir
-    )
-
+    param([string]$SourceDir, [string]$DestDir)
     New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
-    $items = Get-ChildItem -LiteralPath $SourceDir -Force
-    foreach ($item in $items) {
+    foreach ($item in (Get-ChildItem -LiteralPath $SourceDir -Force)) {
         if ($item.PSIsContainer) {
-            if ($item.Name -eq "__pycache__") {
-                continue
-            }
+            if ($item.Name -eq "__pycache__") { continue }
             Copy-DirectoryFiltered -SourceDir $item.FullName -DestDir (Join-Path $DestDir $item.Name)
         }
-        else {
-            if ($item.Extension -eq ".pyc") {
-                continue
-            }
+        elseif ($item.Extension -ne ".pyc") {
             Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $DestDir $item.Name) -Force
         }
     }
@@ -143,38 +134,18 @@ function Copy-DirectoryFiltered {
 
 function Add-UserPathEntry {
     param([string]$Entry)
-
-    $normalizedTarget = $Entry.TrimEnd('\')
-    $currentUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $norm = $Entry.TrimEnd('\').ToLowerInvariant()
+    $cur = [Environment]::GetEnvironmentVariable("Path", "User")
     $parts = @()
-    if (-not [string]::IsNullOrWhiteSpace($currentUserPath)) {
-        $parts = $currentUserPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    if (-not [string]::IsNullOrWhiteSpace($cur)) {
+        $parts = $cur -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
     }
-
-    $exists = $false
     foreach ($p in $parts) {
-        if ($p.Trim().TrimEnd('\').ToLowerInvariant() -eq $normalizedTarget.ToLowerInvariant()) {
-            $exists = $true
-            break
-        }
+        if ($p.Trim().TrimEnd('\').ToLowerInvariant() -eq $norm) { return }
     }
-
-    if (-not $exists) {
-        $newUserPath = if ($parts.Count -gt 0) { ($parts + $Entry) -join ';' } else { $Entry }
-        [Environment]::SetEnvironmentVariable("Path", $newUserPath, "User")
-    }
-
-    $sessionParts = ($env:Path -split ';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-    $inSession = $false
-    foreach ($p in $sessionParts) {
-        if ($p.Trim().TrimEnd('\').ToLowerInvariant() -eq $normalizedTarget.ToLowerInvariant()) {
-            $inSession = $true
-            break
-        }
-    }
-    if (-not $inSession) {
-        $env:Path = "$env:Path;$Entry"
-    }
+    $updated = if ($parts.Count -gt 0) { ($parts + $Entry) -join ';' } else { $Entry }
+    [Environment]::SetEnvironmentVariable("Path", $updated, "User")
+    $env:Path = "$env:Path;$Entry"
 }
 
 function New-WindowsShortcut {
@@ -185,183 +156,115 @@ function New-WindowsShortcut {
         [string]$Arguments = "",
         [string]$WorkingDirectory = "",
         [string]$Description = "",
-        [int]$WindowStyle = 1,
         [string]$IconLocation = ""
     )
-
-    $shortcut = $Shell.CreateShortcut($ShortcutPath)
-    $shortcut.TargetPath = $TargetPath
-    if (-not [string]::IsNullOrWhiteSpace($Arguments)) {
-        $shortcut.Arguments = $Arguments
-    }
-    if (-not [string]::IsNullOrWhiteSpace($WorkingDirectory)) {
-        $shortcut.WorkingDirectory = $WorkingDirectory
-    }
-    if (-not [string]::IsNullOrWhiteSpace($Description)) {
-        $shortcut.Description = $Description
-    }
-    if (-not [string]::IsNullOrWhiteSpace($IconLocation)) {
-        $shortcut.IconLocation = $IconLocation
-    }
-    $shortcut.WindowStyle = $WindowStyle
-    $shortcut.Save()
+    $s = $Shell.CreateShortcut($ShortcutPath)
+    $s.TargetPath = $TargetPath
+    if ($Arguments) { $s.Arguments = $Arguments }
+    if ($WorkingDirectory) { $s.WorkingDirectory = $WorkingDirectory }
+    if ($Description) { $s.Description = $Description }
+    if ($IconLocation) { $s.IconLocation = $IconLocation }
+    $s.Save()
 }
 
 $tempRoot = $null
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
     $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
-    if (-not [string]::IsNullOrWhiteSpace($ModDir)) {
-        $ModDir = [System.IO.Path]::GetFullPath($ModDir).TrimEnd('\')
-    }
-    $unsafeMsg = Test-UnsafeInstallDir -TargetDir $InstallDir
-    if ($unsafeMsg) {
-        throw $unsafeMsg
-    }
 
-    Write-Host "=== Rotulus Installer ===" -ForegroundColor Cyan
+    Write-Host "=== Rotulus v2.0 Installer ===" -ForegroundColor Cyan
 
-    # 1. Locate Python 3.11+
-    $pythonInfo = Find-Python311Plus
-    if ($null -eq $pythonInfo) {
-        $wingetCmd = Get-Command "winget" -ErrorAction SilentlyContinue
-        if ((-not $NonInteractive) -and ($null -ne $wingetCmd)) {
-            $reply = Read-Host "Python 3.11+ is required. Install Python 3.12 automatically via winget? [Y/n]"
-            if ([string]::IsNullOrWhiteSpace($reply) -or $reply.Trim().ToLowerInvariant() -in @("y", "yes")) {
-                Write-Host "Installing Python 3.12 via winget..." -ForegroundColor Yellow
-                & $wingetCmd.Source install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements
-                if ($LASTEXITCODE -ne 0) {
-                    throw "winget failed to install Python 3.12 (exit code $LASTEXITCODE). Install Python 3.11+ from https://www.python.org/downloads/windows/ and check 'Add python.exe to PATH', then re-run this installer."
-                }
-                $pythonInfo = Find-Python311Plus
-            }
-        }
-    }
-
-    if ($null -eq $pythonInfo) {
-        throw "Python 3.11 or newer was not found. Install it from https://www.python.org/downloads/windows/ (check 'Add python.exe to PATH'), then re-run this installer."
-    }
-
-    Write-Host "Using Python $($pythonInfo.Version): $($pythonInfo.Executable)" -ForegroundColor Green
-
-    # 2. Acquire Rotulus source (local repo or GitHub archive)
+    # 1. Acquire source (local repo or GitHub zip)
     $sourceRoot = $null
     if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
-        $localPyproject = Join-Path $PSScriptRoot "pyproject.toml"
-        $localMain = Join-Path $PSScriptRoot "rotulus\__main__.py"
-        if ((Test-Path -LiteralPath $localPyproject) -and (Test-Path -LiteralPath $localMain)) {
+        if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot "dist\game-files\opengl32.dll")) -and
+            (Test-Path -LiteralPath (Join-Path $PSScriptRoot "dist\game-files\mods\rotulus\rotulus_controller.dll"))) {
             $sourceRoot = $PSScriptRoot
             Write-Host "Installing from local repository: $sourceRoot"
         }
     }
 
     if ($null -eq $sourceRoot) {
-        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("rotulus_install_" + [Guid]::NewGuid().ToString("N"))
+        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("rotulus_inst_" + [Guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
         $zipPath = Join-Path $tempRoot "rotulus.zip"
         $extractDir = Join-Path $tempRoot "src"
-
-        $branchUrl = "https://github.com/AdamLeger0/Rotulus/archive/refs/heads/$Ref.zip"
-        $tagUrl = "https://github.com/AdamLeger0/Rotulus/archive/refs/tags/$Ref.zip"
         Write-Host "Downloading Rotulus ($Ref) from GitHub..."
-        try {
-            Invoke-WebRequest -Uri $branchUrl -OutFile $zipPath -UseBasicParsing
-        }
-        catch {
-            Write-Host "Branch archive unavailable, trying tag '$Ref'..." -ForegroundColor Yellow
-            Invoke-WebRequest -Uri $tagUrl -OutFile $zipPath -UseBasicParsing
-        }
-
+        Invoke-WebRequest -Uri "https://github.com/AdamLeger0/Rotulus/archive/refs/heads/$Ref.zip" -OutFile $zipPath -UseBasicParsing
         Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
-        $entryFile = Get-ChildItem -LiteralPath $extractDir -Recurse -Filter "__main__.py" |
-            Where-Object { $_.FullName -like "*\rotulus\__main__.py" } |
-            Select-Object -First 1
-        if ($null -eq $entryFile) {
-            throw "Downloaded archive did not contain rotulus\__main__.py."
+        $entry = Get-ChildItem -LiteralPath $extractDir -Recurse -Filter "rotulus_controller.dll" | Select-Object -First 1
+        if ($null -eq $entry) {
+            throw "Downloaded archive does not contain prebuilt dist\game-files\mods\rotulus\rotulus_controller.dll."
         }
-        $sourceRoot = Split-Path -Parent (Split-Path -Parent $entryFile.FullName)
+        # <src>/dist/game-files/mods/rotulus/rotulus_controller.dll
+        $sourceRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $entry.FullName))))
     }
 
-    # 3. Copy files into $InstallDir
-    $appDir = Join-Path $InstallDir "app"
-    $binDir = Join-Path $InstallDir "bin"
-    New-Item -ItemType Directory -Path $appDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+    $distGameFiles = Join-Path $sourceRoot "dist\game-files"
 
-    $destPackage = Join-Path $appDir "rotulus"
-    if (Test-Path -LiteralPath $destPackage) {
-        Remove-Item -LiteralPath $destPackage -Recurse -Force
-    }
-    Copy-DirectoryFiltered -SourceDir (Join-Path $sourceRoot "rotulus") -DestDir $destPackage
-
-    foreach ($dirName in @("config", "docs")) {
-        $srcSub = Join-Path $sourceRoot $dirName
-        if (Test-Path -LiteralPath $srcSub) {
-            $dstSub = Join-Path $appDir $dirName
-            if (Test-Path -LiteralPath $dstSub) {
-                Remove-Item -LiteralPath $dstSub -Recurse -Force
-            }
-            Copy-DirectoryFiltered -SourceDir $srcSub -DestDir $dstSub
+    # 2. Deploy native mod directly into Steam Exanima (works with ZERO Python!)
+    if ([string]::IsNullOrWhiteSpace($GameDir)) {
+        $detected = Find-SteamExanimaFolder
+        if ($detected) {
+            $GameDir = $detected
         }
-    }
-
-    foreach ($fileName in @("README.md", "pyproject.toml", "uninstall.ps1")) {
-        $srcFile = Join-Path $sourceRoot $fileName
-        if (Test-Path -LiteralPath $srcFile) {
-            Copy-Item -LiteralPath $srcFile -Destination (Join-Path $appDir $fileName) -Force
-        }
-    }
-
-    $srcUninstaller = Join-Path $sourceRoot "uninstall.ps1"
-    if (Test-Path -LiteralPath $srcUninstaller) {
-        Copy-Item -LiteralPath $srcUninstaller -Destination (Join-Path $InstallDir "uninstall.ps1") -Force
-    }
-
-    # Record installed version metadata for the in-app auto-updater
-    $installedVersion = "0.3.0"
-    $initPyPath = Join-Path $appDir "rotulus\__init__.py"
-    if (Test-Path -LiteralPath $initPyPath) {
-        $initText = Get-Content -LiteralPath $initPyPath -Raw
-        if ($initText -match '__version__\s*=\s*"([^"]+)"') {
-            $installedVersion = $Matches[1]
-        }
-    }
-    $installedCommit = ""
-    if (Test-Path -LiteralPath (Join-Path $sourceRoot ".git")) {
-        $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
-        if ($null -ne $gitCmd) {
-            try {
-                $shaOut = & $gitCmd.Source -C $sourceRoot rev-parse --short=12 HEAD 2>$null
-                if ($LASTEXITCODE -eq 0 -and $shaOut) {
-                    $installedCommit = ($shaOut | Select-Object -Last 1).ToString().Trim()
-                }
-            }
-            catch { }
-        }
-    }
-    if ([string]::IsNullOrWhiteSpace($installedCommit)) {
-        try {
-            $commitResp = Invoke-RestMethod -Uri "https://api.github.com/repos/AdamLeger0/Rotulus/commits/$Ref" -Headers @{ "User-Agent" = "Rotulus-Installer" } -TimeoutSec 4
-            if ($commitResp -and $commitResp.sha) {
-                $installedCommit = $commitResp.sha.Substring(0, [Math]::Min(12, $commitResp.sha.Length))
+        elseif (-not $NonInteractive) {
+            $promptDir = Read-Host "Steam Exanima folder not auto-detected. Paste path to folder containing Exanima.exe (or leave blank to skip)"
+            if (-not [string]::IsNullOrWhiteSpace($promptDir)) {
+                $GameDir = $promptDir.Trim().Trim('"')
             }
         }
-        catch { }
     }
-    $metaJson = @{
-        version    = $installedVersion
-        commit     = $installedCommit
-        source     = "branch"
-        updated_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    } | ConvertTo-Json
-    [System.IO.File]::WriteAllText((Join-Path $appDir ".rotulus_version.json"), $metaJson, (New-Object System.Text.UTF8Encoding($false)))
 
-    # 4. Write CLI wrapper & helper batch launchers
-    $cliPyPath = Join-Path $binDir "rotulus_cli.py"
-    $cliPyContent = @'
+    if (-not [string]::IsNullOrWhiteSpace($GameDir)) {
+        $GameDir = [System.IO.Path]::GetFullPath($GameDir)
+        if (-not (Test-Path -LiteralPath (Join-Path $GameDir "Exanima.exe"))) {
+            throw "Exanima.exe not found in: $GameDir"
+        }
+        $targetGl = Join-Path $GameDir "opengl32.dll"
+        if ((Test-Path -LiteralPath $targetGl) -and (-not (Test-IsRotulusOpenGLProxy -DllPath $targetGl))) {
+            throw "A foreign opengl32.dll (e.g. ReShade) already exists in $GameDir. Remove/back it up first."
+        }
+        Copy-Item -LiteralPath (Join-Path $distGameFiles "opengl32.dll") -Destination $targetGl -Force
+        $dstMod = Join-Path $GameDir "mods\rotulus"
+        New-Item -ItemType Directory -Path $dstMod -Force | Out-Null
+        foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $distGameFiles "mods\rotulus") -File)) {
+            Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $dstMod $f.Name) -Force
+        }
+        Write-Host "Installed native controller mod into: $GameDir" -ForegroundColor Green
+        if (Test-Path -LiteralPath (Join-Path $GameDir "winmm.dll")) {
+            Write-Host "  UEMM winmm.dll detected and left 100% untouched." -ForegroundColor Cyan
+        }
+    }
+    else {
+        Write-Host "Skipped game folder deployment (you can click Install inside Rotulus Manager anytime)." -ForegroundColor Yellow
+    }
+
+    # 3. Install Rotulus Manager GUI & game-files cache if Python 3.11+ is available
+    $pythonInfo = if ($SkipManager) { $null } else { Find-Python311Plus }
+    if ($null -ne $pythonInfo -and (-not $SkipManager)) {
+        $appDir = Join-Path $InstallDir "app"
+        $binDir = Join-Path $InstallDir "bin"
+        $gfDir = Join-Path $InstallDir "game-files"
+        New-Item -ItemType Directory -Path $appDir -Force | Out-Null
+        New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+
+        Copy-DirectoryFiltered -SourceDir (Join-Path $sourceRoot "rotulus") -DestDir (Join-Path $appDir "rotulus")
+        Copy-DirectoryFiltered -SourceDir $distGameFiles -DestDir $gfDir
+        foreach ($fn in @("README.md", "pyproject.toml", "uninstall.ps1")) {
+            $sf = Join-Path $sourceRoot $fn
+            if (Test-Path -LiteralPath $sf) { Copy-Item -LiteralPath $sf -Destination (Join-Path $appDir $fn) -Force }
+        }
+        if (Test-Path -LiteralPath (Join-Path $sourceRoot "uninstall.ps1")) {
+            Copy-Item -LiteralPath (Join-Path $sourceRoot "uninstall.ps1") -Destination (Join-Path $InstallDir "uninstall.ps1") -Force
+        }
+
+        $meta = @{ version = "2.0.0"; commit = ""; source = "branch"; updated_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") } | ConvertTo-Json
+        [System.IO.File]::WriteAllText((Join-Path $appDir ".rotulus_version.json"), $meta, (New-Object System.Text.UTF8Encoding($false)))
+
+        $cliPyPath = Join-Path $binDir "rotulus_cli.py"
+        $cliPyContent = @'
 from __future__ import annotations
-
 import sys
 from pathlib import Path
 
@@ -374,201 +277,54 @@ from rotulus.__main__ import main
 if __name__ == "__main__":
     raise SystemExit(main())
 '@
-    [System.IO.File]::WriteAllText($cliPyPath, $cliPyContent, (New-Object System.Text.UTF8Encoding($false)))
+        [System.IO.File]::WriteAllText($cliPyPath, $cliPyContent, (New-Object System.Text.UTF8Encoding($false)))
 
-    $rotulusCmdPath = Join-Path $binDir "rotulus.cmd"
-    $rotulusCmdContent = "@echo off`r`nsetlocal`r`n`"$($pythonInfo.Executable)`" `"%~dp0rotulus_cli.py`" %*`r`nexit /b %ERRORLEVEL%`r`n"
-    Set-Content -LiteralPath $rotulusCmdPath -Value $rotulusCmdContent -Encoding ASCII
+        $pyDir = Split-Path -Parent $pythonInfo.Executable
+        $pywCand = Join-Path $pyDir "pythonw.exe"
+        $pywExe = if (Test-Path -LiteralPath $pywCand) { $pywCand } else { $pythonInfo.Executable }
 
-    $pyDir = Split-Path -Parent $pythonInfo.Executable
-    $pywCandidate = Join-Path $pyDir "pythonw.exe"
-    $pywExe = if (Test-Path -LiteralPath $pywCandidate) { $pywCandidate } else { $pythonInfo.Executable }
+        Set-Content -LiteralPath (Join-Path $binDir "rotulus.cmd") -Value "@echo off`r`nsetlocal`r`n`"$($pythonInfo.Executable)`" `"%~dp0rotulus_cli.py`" %*`r`nexit /b %ERRORLEVEL%`r`n" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $binDir "rotulus-hub.cmd") -Value "@echo off`r`nsetlocal`r`nstart `"`" `"$pywExe`" `"%~dp0rotulus_cli.py`" gui %*`r`n" -Encoding ASCII
 
-    $hubCmdPath = Join-Path $binDir "rotulus-hub.cmd"
-    $hubCmdContent = "@echo off`r`nsetlocal`r`nstart `"`" `"$pywExe`" `"%~dp0rotulus_cli.py`" gui %*`r`n"
-    Set-Content -LiteralPath $hubCmdPath -Value $hubCmdContent -Encoding ASCII
-
-    $startCmdPath = Join-Path $binDir "rotulus-start.cmd"
-    $startCmdContent = "@echo off`r`nsetlocal`r`ntitle Rotulus - Exanima Controller Sidecar`r`necho Starting Rotulus controller sidecar... Press Ctrl+C to stop.`r`ncall `"%~dp0rotulus.cmd`" run`r`nif errorlevel 1 pause`r`n"
-    Set-Content -LiteralPath $startCmdPath -Value $startCmdContent -Encoding ASCII
-
-    $diagCmdPath = Join-Path $binDir "rotulus-diagnose.cmd"
-    $diagArgs = if (-not [string]::IsNullOrWhiteSpace($ModDir)) { "diagnose --mod-dir `"$ModDir`"" } else { "diagnose" }
-    $diagCmdContent = "@echo off`r`nsetlocal`r`ncall `"%~dp0rotulus.cmd`" $diagArgs`r`npause`r`n"
-    Set-Content -LiteralPath $diagCmdPath -Value $diagCmdContent -Encoding ASCII
-
-    $launchCoopCmdPath = $null
-    if (-not [string]::IsNullOrWhiteSpace($ModDir)) {
-        $launchCoopCmdPath = Join-Path $binDir "rotulus-launch-coop.cmd"
-        $launchCoopCmdContent = "@echo off`r`nsetlocal`r`ntitle Rotulus + Exanima Co-op`r`ncall `"%~dp0rotulus.cmd`" launch-coop --mod-dir `"$ModDir`" --start-sidecar --exit-when-done`r`nif errorlevel 1 pause`r`n"
-        Set-Content -LiteralPath $launchCoopCmdPath -Value $launchCoopCmdContent -Encoding ASCII
-    }
-
-    # 5. Update User PATH
-    if (-not $NoPath) {
-        Add-UserPathEntry -Entry $binDir
-        Write-Host "Added to User PATH: $binDir"
-    }
-
-    # 6. Initialize and validate persistent config
-    $initArgs = @("init-config")
-    if ($ForceConfig) {
-        $initArgs += "--force"
-    }
-    & $rotulusCmdPath @initArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "rotulus init-config failed with exit code $LASTEXITCODE."
-    }
-
-    & $rotulusCmdPath "validate-config"
-    if ($LASTEXITCODE -ne 0) {
-        throw "rotulus validate-config failed with exit code $LASTEXITCODE."
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($ModDir)) {
-        & $rotulusCmdPath "diagnose" "--mod-dir" $ModDir
-        if ($LASTEXITCODE -ne 0) {
-            throw "rotulus diagnose --mod-dir failed with exit code $LASTEXITCODE."
-        }
-    }
-
-    # 7. Create Start Menu (and optional Desktop) shortcuts
-    if (-not $NoShortcuts) {
-        $programsDir = [Environment]::GetFolderPath("Programs")
-        $startMenuDir = Join-Path $programsDir "Rotulus"
-        New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
-
-        $icoCandidate = Join-Path $appDir "rotulus\assets\rotulus.ico"
-        $iconLoc = if (Test-Path -LiteralPath $icoCandidate) { "$icoCandidate,0" } else { "" }
-
-        $shell = New-Object -ComObject WScript.Shell
-        New-WindowsShortcut -Shell $shell `
-            -ShortcutPath (Join-Path $startMenuDir "Rotulus Hub.lnk") `
-            -TargetPath $pywExe `
-            -Arguments "`"$cliPyPath`" gui" `
-            -WorkingDirectory $InstallDir `
-            -Description "Launch Rotulus Hub (Singleplayer, Multiplayer, Controller Settings & Updates)" `
-            -IconLocation $iconLoc
-
-        New-WindowsShortcut -Shell $shell `
-            -ShortcutPath (Join-Path $startMenuDir "Start Rotulus (CLI).lnk") `
-            -TargetPath $startCmdPath `
-            -WorkingDirectory $InstallDir `
-            -Description "Start the Rotulus controller sidecar in a console window" `
-            -IconLocation $iconLoc
-
-        New-WindowsShortcut -Shell $shell `
-            -ShortcutPath (Join-Path $startMenuDir "Rotulus Diagnostics.lnk") `
-            -TargetPath $diagCmdPath `
-            -WorkingDirectory $InstallDir `
-            -Description "Inspect connected controller, focus state, and Steam Input" `
-            -IconLocation $iconLoc
-
-        $configTarget = if (-not [string]::IsNullOrWhiteSpace($env:ROTULUS_CONFIG_PATH)) {
-            $env:ROTULUS_CONFIG_PATH
-        } else {
-            "%APPDATA%\ExanimaCoop\controller\config.toml"
-        }
-        New-WindowsShortcut -Shell $shell `
-            -ShortcutPath (Join-Path $startMenuDir "Edit Rotulus Config.lnk") `
-            -TargetPath "notepad.exe" `
-            -Arguments "`"$configTarget`"" `
-            -Description "Edit Rotulus controller configuration"
-
-        $uninstallerDest = Join-Path $InstallDir "uninstall.ps1"
-        if (Test-Path -LiteralPath $uninstallerDest) {
-            New-WindowsShortcut -Shell $shell `
-                -ShortcutPath (Join-Path $startMenuDir "Uninstall Rotulus.lnk") `
-                -TargetPath "powershell.exe" `
-                -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$uninstallerDest`" -Pause" `
-                -WorkingDirectory $env:USERPROFILE `
-                -Description "Uninstall Rotulus" `
-                -IconLocation $iconLoc
+        if (-not $NoPath) {
+            Add-UserPathEntry -Entry $binDir
         }
 
-        if ($null -ne $launchCoopCmdPath) {
-            New-WindowsShortcut -Shell $shell `
-                -ShortcutPath (Join-Path $startMenuDir "Launch Exanima Co-op + Rotulus.lnk") `
-                -TargetPath $launchCoopCmdPath `
-                -WorkingDirectory $InstallDir `
-                -Description "Launch Exanima Co-op.exe together with Rotulus" `
-                -IconLocation $iconLoc
-        }
+        if (-not $NoShortcuts) {
+            $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Rotulus"
+            New-Item -ItemType Directory -Path $startMenu -Force | Out-Null
+            $icoPath = Join-Path $appDir "rotulus\assets\rotulus.ico"
+            $iconLoc = if (Test-Path -LiteralPath $icoPath) { "$icoPath,0" } else { "" }
+            $sh = New-Object -ComObject WScript.Shell
+            New-WindowsShortcut -Shell $sh -ShortcutPath (Join-Path $startMenu "Rotulus Manager.lnk") -TargetPath $pywExe -Arguments "`"$cliPyPath`" gui" -WorkingDirectory $InstallDir -Description "Open Rotulus Exanima Controller & Co-op Manager" -IconLocation $iconLoc
+            $uninst = Join-Path $InstallDir "uninstall.ps1"
+            if (Test-Path -LiteralPath $uninst) {
+                New-WindowsShortcut -Shell $sh -ShortcutPath (Join-Path $startMenu "Uninstall Rotulus.lnk") -TargetPath "powershell.exe" -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$uninst`" -Pause" -WorkingDirectory $env:USERPROFILE -Description "Uninstall Rotulus" -IconLocation $iconLoc
+            }
 
-        $createDesktop = $DesktopShortcut.IsPresent
-        if ((-not $createDesktop) -and (-not $NonInteractive)) {
-            $deskReply = Read-Host "Create a Desktop shortcut for Rotulus Hub? [Y/n]"
-            if ([string]::IsNullOrWhiteSpace($deskReply) -or ($deskReply.Trim().ToLowerInvariant() -in @("y", "yes"))) {
-                $createDesktop = $true
+            $makeDesk = $DesktopShortcut.IsPresent
+            if ((-not $makeDesk) -and (-not $NonInteractive)) {
+                $ans = Read-Host "Create a Desktop shortcut for Rotulus Manager? [Y/n]"
+                if ([string]::IsNullOrWhiteSpace($ans) -or $ans.Trim().ToLowerInvariant() -in @("y", "yes")) {
+                    $makeDesk = $true
+                }
+            }
+            if ($makeDesk) {
+                New-WindowsShortcut -Shell $sh -ShortcutPath (Join-Path ([Environment]::GetFolderPath("Desktop")) "Rotulus Manager.lnk") -TargetPath $pywExe -Arguments "`"$cliPyPath`" gui" -WorkingDirectory $InstallDir -Description "Open Rotulus Exanima Controller & Co-op Manager" -IconLocation $iconLoc
             }
         }
-
-        if ($createDesktop) {
-            $desktopDir = [Environment]::GetFolderPath("Desktop")
-            New-WindowsShortcut -Shell $shell `
-                -ShortcutPath (Join-Path $desktopDir "Rotulus Hub.lnk") `
-                -TargetPath $pywExe `
-                -Arguments "`"$cliPyPath`" gui" `
-                -WorkingDirectory $InstallDir `
-                -Description "Launch Rotulus Hub (Singleplayer, Multiplayer, Controller Settings & Updates)" `
-                -IconLocation $iconLoc
-        }
-        Write-Host "Created Start Menu shortcuts in: $startMenuDir"
+        Write-Host "Installed Rotulus Manager GUI into: $InstallDir" -ForegroundColor Green
     }
-
-    $shouldEnableAutoStart = $AutoStart.IsPresent
-    if ((-not $shouldEnableAutoStart) -and (-not $NonInteractive) -and (-not $NoShortcuts)) {
-        $autoReply = Read-Host "Start Rotulus automatically in the background when you sign in to Windows (works automatically for both Steam and Exanima Co-op.exe)? [y/N]"
-        if (-not [string]::IsNullOrWhiteSpace($autoReply) -and ($autoReply.Trim().ToLowerInvariant() -in @("y", "yes"))) {
-            $shouldEnableAutoStart = $true
-        }
-    }
-
-    if ($shouldEnableAutoStart -and (-not $NoShortcuts)) {
-        $startupDir = [Environment]::GetFolderPath("Startup")
-        New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
-        $startupShell = New-Object -ComObject WScript.Shell
-        $startupShortcut = Join-Path $startupDir "Rotulus Background Sidecar.lnk"
-        New-WindowsShortcut -Shell $startupShell `
-            -ShortcutPath $startupShortcut `
-            -TargetPath $pywExe `
-            -Arguments "`"$cliPyPath`" run" `
-            -WorkingDirectory $pyDir `
-            -Description "Rotulus controller sidecar (background)" `
-            -WindowStyle 7
-        Write-Host "Enabled background auto-start shortcut: $startupShortcut"
-    }
-
-    $steamLaunchOption = (& $rotulusCmdPath "steam-launch-option" | Select-Object -Last 1).ToString().Trim()
-
-    $cfgDisplay = if (-not [string]::IsNullOrWhiteSpace($env:ROTULUS_CONFIG_PATH)) {
-        $env:ROTULUS_CONFIG_PATH
-    } else {
-        Join-Path $env:APPDATA "ExanimaCoop\controller\config.toml"
+    elseif (-not $SkipManager) {
+        Write-Host "Python 3.11+ not found — skipped optional Rotulus Manager GUI (native controller mod in Exanima still works with zero Python!)." -ForegroundColor Yellow
     }
 
     Write-Host ""
-    Write-Host "Rotulus installed successfully!" -ForegroundColor Green
-    Write-Host "  Install folder : $InstallDir"
-    Write-Host "  Config file    : $cfgDisplay"
-    Write-Host ""
-    Write-Host "Steam Launch Option (paste into Steam -> Exanima -> Properties -> Launch Options):" -ForegroundColor Cyan
-    Write-Host "  $steamLaunchOption"
-    Write-Host ""
-    Write-Host "Next steps:" -ForegroundColor Cyan
-    Write-Host "  rotulus gui        (or open 'Rotulus Hub' from Start Menu / Desktop)"
-    Write-Host "  rotulus diagnose"
-    Write-Host "  rotulus run"
-    if (-not $NoPath) {
-        Write-Host ""
-        Write-Host "Note: If 'rotulus' is not recognized in an already-open terminal, open a new terminal window." -ForegroundColor Yellow
-    }
+    Write-Host "Done! Press F8 or Back + Start anytime in-game to pause/resume controller input." -ForegroundColor Cyan
 }
 catch {
     Write-Host "ERROR: $_" -ForegroundColor Red
-    if ($isRemoteIex) {
-        return
-    }
+    if ($isRemoteIex) { return }
     exit 1
 }
 finally {

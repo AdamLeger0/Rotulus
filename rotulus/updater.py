@@ -1,4 +1,4 @@
-"""Self-contained GitHub auto-updater for Rotulus Windows installations."""
+"""Self-contained GitHub auto-updater for Rotulus v2.0 Manager & game-files."""
 
 from __future__ import annotations
 
@@ -40,7 +40,6 @@ class UpdateInfo:
 
 
 def parse_semver(text: str) -> tuple[int, ...]:
-    """Parse a version tag like 'v0.1.2' into a comparable integer tuple."""
     match = _SEMVER_RE.match(text.strip())
     if not match:
         return (0,)
@@ -48,9 +47,7 @@ def parse_semver(text: str) -> tuple[int, ...]:
 
 
 def detect_install_root(module_file: Path | None = None) -> Path | None:
-    """Return the Windows installer root if running from an installed copy."""
     resolved = (module_file or Path(__file__)).resolve()
-    # Layout: <InstallDir>/app/rotulus/updater.py
     app_dir = resolved.parent.parent
     install_root = app_dir.parent
     if (
@@ -65,7 +62,6 @@ def detect_install_root(module_file: Path | None = None) -> Path | None:
 
 
 def read_installed_metadata(install_root: Path | None) -> dict[str, str]:
-    """Read .rotulus_version.json metadata from *install_root*/app if present."""
     if install_root is None:
         return {}
     meta_path = install_root / "app" / VERSION_META_FILENAME
@@ -93,7 +89,6 @@ def _http_get_json(url: str, timeout_s: float) -> object:
 
 
 def check_for_updates(timeout_s: float = 6.0, install_root: Path | None = None) -> UpdateInfo:
-    """Query GitHub Releases (falling back to main branch commit) for updates."""
     root = install_root if install_root is not None else detect_install_root()
     meta = read_installed_metadata(root)
     current_commit = meta.get("commit", "").strip()
@@ -145,9 +140,7 @@ def check_for_updates(timeout_s: float = 6.0, install_root: Path | None = None) 
 
     sha = str(commit_data.get("sha", ""))[:12]
     commit_obj = commit_data.get("commit", {})
-    raw_msg = ""
-    if isinstance(commit_obj, dict):
-        raw_msg = str(commit_obj.get("message", "")).strip()
+    raw_msg = str(commit_obj.get("message", "")).strip() if isinstance(commit_obj, dict) else ""
     first_line = raw_msg.splitlines()[0] if raw_msg else "Latest main branch commit"
     release_url = str(commit_data.get("html_url") or GITHUB_REPO_URL)
     is_newer = bool(current_commit and sha and current_commit != sha)
@@ -168,11 +161,7 @@ def check_for_updates(timeout_s: float = 6.0, install_root: Path | None = None) 
 def _copy_tree_filtered(src_dir: Path, dst_dir: Path) -> None:
     if dst_dir.exists():
         shutil.rmtree(dst_dir)
-    shutil.copytree(
-        src_dir,
-        dst_dir,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
-    )
+    shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
 
 
 def _find_extracted_source_root(extract_dir: Path) -> Path:
@@ -182,18 +171,12 @@ def _find_extracted_source_root(extract_dir: Path) -> Path:
     raise RuntimeError("Update archive did not contain rotulus/__main__.py.")
 
 
-def apply_update(
-    info: UpdateInfo,
-    install_root: Path | None = None,
-    timeout_s: float = 30.0,
-) -> Path:
-    """Download and apply *info* into *install_root* without modifying user config."""
+def apply_update(info: UpdateInfo, install_root: Path | None = None, timeout_s: float = 30.0) -> Path:
     root = install_root if install_root is not None else detect_install_root()
     if root is None:
         raise RuntimeError(
-            "Automatic in-place updates require the Windows Installer installation. "
-            "If running from git or pip, update with 'git pull' or "
-            "'pip install --upgrade --force-reinstall git+https://github.com/AdamLeger0/Rotulus.git'."
+            "Automatic in-place updates require the Windows Installer build. "
+            "For git installs, run 'git pull'."
         )
 
     app_dir = root / "app"
@@ -203,10 +186,7 @@ def apply_update(
     temp_dir = Path(tempfile.mkdtemp(prefix="rotulus_update_"))
     try:
         zip_path = temp_dir / "update.zip"
-        req = urllib.request.Request(
-            info.download_url,
-            headers={"User-Agent": f"Rotulus/{__version__}"},
-        )
+        req = urllib.request.Request(info.download_url, headers={"User-Agent": f"Rotulus/{__version__}"})
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             zip_path.write_bytes(resp.read())
 
@@ -220,10 +200,9 @@ def apply_update(
         src_root = _find_extracted_source_root(extract_dir)
         _copy_tree_filtered(src_root / "rotulus", app_dir / "rotulus")
 
-        for subdir in ("config", "docs"):
-            src_sub = src_root / subdir
-            if src_sub.is_dir():
-                _copy_tree_filtered(src_sub, app_dir / subdir)
+        dist_gf = src_root / "dist" / "game-files"
+        if dist_gf.is_dir():
+            _copy_tree_filtered(dist_gf, root / "game-files")
 
         for filename in ("README.md", "pyproject.toml", "uninstall.ps1"):
             src_file = src_root / filename

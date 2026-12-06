@@ -1,25 +1,7 @@
-"""Rotulus: Out-of-process controller support for Exanima and Veliathon/UnofficialExanimaMPMod."""
+"""Rotulus v2.0: Self-supporting native x64 controller mod & Manager for Exanima + UEMM."""
 
 from __future__ import annotations
 
-from rotulus.config import ConfigValidationError, ControllerConfig, ensure_default_config, load_config
-from rotulus.paths import is_unsafe_mod_payload_path, resolve_config_path, resolve_log_path
-from rotulus.types import Button, ControlMode, GamepadState, ROTULUS_EXTRA_INFO, WindowInfo
+__version__ = "2.0.0"
 
-__version__ = "0.3.0"
-
-__all__ = [
-    "__version__",
-    "Button",
-    "ConfigValidationError",
-    "ControlMode",
-    "ControllerConfig",
-    "GamepadState",
-    "ROTULUS_EXTRA_INFO",
-    "WindowInfo",
-    "ensure_default_config",
-    "is_unsafe_mod_payload_path",
-    "load_config",
-    "resolve_config_path",
-    "resolve_log_path",
-]
+__all__ = ["__version__"]

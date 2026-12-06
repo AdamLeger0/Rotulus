@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rotulus"
-version = "0.3.0"
-description = "Out-of-process controller support sidecar for Exanima compatible with Veliathon/UnofficialExanimaMPMod."
+version = "2.0.0"
+description = "Self-supporting native x64 controller mod & Steam-UX Manager for Exanima and Veliathon/UnofficialExanimaMPMod."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
@@ -26,4 +26,4 @@ where = ["."]
 include = ["rotulus*"]
 
 [tool.setuptools.package-data]
-rotulus = ["default_config.toml", "assets/*.png", "assets/*.ico"]
+rotulus = ["assets/*.png", "assets/*.ico"]
