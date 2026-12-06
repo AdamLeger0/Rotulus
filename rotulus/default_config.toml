@@ -5,7 +5,7 @@
 schema_version = 1
 
 [backend]
-# "auto" tries XInput first, then SDL2 (if SDL2.dll is present), then noop.
+# "auto" tries XInput, SDL2 (if SDL2.dll is present), and WinMM HID Gamepad automatically.
 driver = "auto"
 controller_index = 0
 sdl2_dll_path = ""

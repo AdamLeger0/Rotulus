@@ -60,7 +60,7 @@ try {
         }
 
         $desktopDir = [Environment]::GetFolderPath("Desktop")
-        foreach ($lnkName in @("Start Rotulus.lnk", "Launch Exanima Co-op + Rotulus.lnk")) {
+        foreach ($lnkName in @("Rotulus Hub.lnk", "Start Rotulus.lnk", "Launch Exanima Co-op + Rotulus.lnk")) {
             $lnkPath = Join-Path $desktopDir $lnkName
             if (Test-Path -LiteralPath $lnkPath) {
                 Remove-Item -LiteralPath $lnkPath -Force

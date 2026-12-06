@@ -273,6 +273,13 @@ def _cmd_steam_launch_option(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_gui(args: argparse.Namespace) -> int:
+    from rotulus.gui import RotulusHubApp
+
+    cfg_path = resolve_config_path(args.config) if args.config else None
+    return RotulusHubApp(config_path=cfg_path).run()
+
+
 def _cmd_autostart(args: argparse.Namespace) -> int:
     if args.autostart_action == "enable":
         path = enable_autostart(config_path=args.config)
@@ -366,14 +373,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="Run the Rotulus controller sidecar loop.")
     p_run.add_argument("--config", type=str, default=None, help="Explicit config path.")
-    p_run.add_argument("--backend", choices=("auto", "xinput", "sdl2", "noop"), default=None)
+    p_run.add_argument("--backend", choices=("auto", "xinput", "sdl2", "winmm", "noop"), default=None)
     p_run.add_argument("--dry-run", action="store_true", help="Use RecordingDispatcher instead of Win32 SendInput.")
     p_run.add_argument("--max-seconds", type=float, default=None, help="Optional max runtime before clean exit.")
     p_run.set_defaults(func=_cmd_run)
 
     p_wrap = sub.add_parser("wrap", help="Launch a game command (e.g. Steam %%command%%) with Rotulus active until it exits.")
     p_wrap.add_argument("--config", type=str, default=None, help="Explicit config path.")
-    p_wrap.add_argument("--backend", choices=("auto", "xinput", "sdl2", "noop"), default=None)
+    p_wrap.add_argument("--backend", choices=("auto", "xinput", "sdl2", "winmm", "noop"), default=None)
     p_wrap.add_argument("--dry-run", action="store_true", help="Use RecordingDispatcher instead of Win32 SendInput.")
     p_wrap.add_argument("--mutex-name", type=str, default=None, help=argparse.SUPPRESS)
     p_wrap.add_argument("command_args", nargs=argparse.REMAINDER, help="Wrapped command and arguments (prefix with --).")
@@ -398,6 +405,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("--start-sidecar", action="store_true", help="Also run Rotulus sidecar after launching.")
     p_launch.add_argument("--exit-when-done", action="store_true", help="Stop the sidecar automatically after the co-op session exits.")
     p_launch.set_defaults(func=_cmd_launch_coop)
+
+    p_gui = sub.add_parser("gui", help="Launch the Steam-style Rotulus Hub GUI (Singleplayer, Co-op, Settings & Updater).")
+    p_gui.add_argument("--config", type=str, default=None, help="Optional explicit config path.")
+    p_gui.set_defaults(func=_cmd_gui)
 
     return parser
 

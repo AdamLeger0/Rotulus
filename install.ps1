@@ -185,7 +185,8 @@ function New-WindowsShortcut {
         [string]$Arguments = "",
         [string]$WorkingDirectory = "",
         [string]$Description = "",
-        [int]$WindowStyle = 1
+        [int]$WindowStyle = 1,
+        [string]$IconLocation = ""
     )
 
     $shortcut = $Shell.CreateShortcut($ShortcutPath)
@@ -198,6 +199,9 @@ function New-WindowsShortcut {
     }
     if (-not [string]::IsNullOrWhiteSpace($Description)) {
         $shortcut.Description = $Description
+    }
+    if (-not [string]::IsNullOrWhiteSpace($IconLocation)) {
+        $shortcut.IconLocation = $IconLocation
     }
     $shortcut.WindowStyle = $WindowStyle
     $shortcut.Save()
@@ -314,6 +318,45 @@ try {
         Copy-Item -LiteralPath $srcUninstaller -Destination (Join-Path $InstallDir "uninstall.ps1") -Force
     }
 
+    # Record installed version metadata for the in-app auto-updater
+    $installedVersion = "0.3.0"
+    $initPyPath = Join-Path $appDir "rotulus\__init__.py"
+    if (Test-Path -LiteralPath $initPyPath) {
+        $initText = Get-Content -LiteralPath $initPyPath -Raw
+        if ($initText -match '__version__\s*=\s*"([^"]+)"') {
+            $installedVersion = $Matches[1]
+        }
+    }
+    $installedCommit = ""
+    if (Test-Path -LiteralPath (Join-Path $sourceRoot ".git")) {
+        $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
+        if ($null -ne $gitCmd) {
+            try {
+                $shaOut = & $gitCmd.Source -C $sourceRoot rev-parse --short=12 HEAD 2>$null
+                if ($LASTEXITCODE -eq 0 -and $shaOut) {
+                    $installedCommit = ($shaOut | Select-Object -Last 1).ToString().Trim()
+                }
+            }
+            catch { }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($installedCommit)) {
+        try {
+            $commitResp = Invoke-RestMethod -Uri "https://api.github.com/repos/AdamLeger0/Rotulus/commits/$Ref" -Headers @{ "User-Agent" = "Rotulus-Installer" } -TimeoutSec 4
+            if ($commitResp -and $commitResp.sha) {
+                $installedCommit = $commitResp.sha.Substring(0, [Math]::Min(12, $commitResp.sha.Length))
+            }
+        }
+        catch { }
+    }
+    $metaJson = @{
+        version    = $installedVersion
+        commit     = $installedCommit
+        source     = "branch"
+        updated_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    } | ConvertTo-Json
+    [System.IO.File]::WriteAllText((Join-Path $appDir ".rotulus_version.json"), $metaJson, (New-Object System.Text.UTF8Encoding($false)))
+
     # 4. Write CLI wrapper & helper batch launchers
     $cliPyPath = Join-Path $binDir "rotulus_cli.py"
     $cliPyContent = @'
@@ -336,6 +379,14 @@ if __name__ == "__main__":
     $rotulusCmdPath = Join-Path $binDir "rotulus.cmd"
     $rotulusCmdContent = "@echo off`r`nsetlocal`r`n`"$($pythonInfo.Executable)`" `"%~dp0rotulus_cli.py`" %*`r`nexit /b %ERRORLEVEL%`r`n"
     Set-Content -LiteralPath $rotulusCmdPath -Value $rotulusCmdContent -Encoding ASCII
+
+    $pyDir = Split-Path -Parent $pythonInfo.Executable
+    $pywCandidate = Join-Path $pyDir "pythonw.exe"
+    $pywExe = if (Test-Path -LiteralPath $pywCandidate) { $pywCandidate } else { $pythonInfo.Executable }
+
+    $hubCmdPath = Join-Path $binDir "rotulus-hub.cmd"
+    $hubCmdContent = "@echo off`r`nsetlocal`r`nstart `"`" `"$pywExe`" `"%~dp0rotulus_cli.py`" gui %*`r`n"
+    Set-Content -LiteralPath $hubCmdPath -Value $hubCmdContent -Encoding ASCII
 
     $startCmdPath = Join-Path $binDir "rotulus-start.cmd"
     $startCmdContent = "@echo off`r`nsetlocal`r`ntitle Rotulus - Exanima Controller Sidecar`r`necho Starting Rotulus controller sidecar... Press Ctrl+C to stop.`r`ncall `"%~dp0rotulus.cmd`" run`r`nif errorlevel 1 pause`r`n"
@@ -387,18 +438,31 @@ if __name__ == "__main__":
         $startMenuDir = Join-Path $programsDir "Rotulus"
         New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
 
+        $icoCandidate = Join-Path $appDir "rotulus\assets\rotulus.ico"
+        $iconLoc = if (Test-Path -LiteralPath $icoCandidate) { "$icoCandidate,0" } else { "" }
+
         $shell = New-Object -ComObject WScript.Shell
         New-WindowsShortcut -Shell $shell `
-            -ShortcutPath (Join-Path $startMenuDir "Start Rotulus.lnk") `
+            -ShortcutPath (Join-Path $startMenuDir "Rotulus Hub.lnk") `
+            -TargetPath $pywExe `
+            -Arguments "`"$cliPyPath`" gui" `
+            -WorkingDirectory $InstallDir `
+            -Description "Launch Rotulus Hub (Singleplayer, Multiplayer, Controller Settings & Updates)" `
+            -IconLocation $iconLoc
+
+        New-WindowsShortcut -Shell $shell `
+            -ShortcutPath (Join-Path $startMenuDir "Start Rotulus (CLI).lnk") `
             -TargetPath $startCmdPath `
             -WorkingDirectory $InstallDir `
-            -Description "Start the Rotulus controller sidecar for Exanima"
+            -Description "Start the Rotulus controller sidecar in a console window" `
+            -IconLocation $iconLoc
 
         New-WindowsShortcut -Shell $shell `
             -ShortcutPath (Join-Path $startMenuDir "Rotulus Diagnostics.lnk") `
             -TargetPath $diagCmdPath `
             -WorkingDirectory $InstallDir `
-            -Description "Inspect connected controller, focus state, and Steam Input"
+            -Description "Inspect connected controller, focus state, and Steam Input" `
+            -IconLocation $iconLoc
 
         $configTarget = if (-not [string]::IsNullOrWhiteSpace($env:ROTULUS_CONFIG_PATH)) {
             $env:ROTULUS_CONFIG_PATH
@@ -418,7 +482,8 @@ if __name__ == "__main__":
                 -TargetPath "powershell.exe" `
                 -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$uninstallerDest`" -Pause" `
                 -WorkingDirectory $env:USERPROFILE `
-                -Description "Uninstall Rotulus"
+                -Description "Uninstall Rotulus" `
+                -IconLocation $iconLoc
         }
 
         if ($null -ne $launchCoopCmdPath) {
@@ -426,25 +491,27 @@ if __name__ == "__main__":
                 -ShortcutPath (Join-Path $startMenuDir "Launch Exanima Co-op + Rotulus.lnk") `
                 -TargetPath $launchCoopCmdPath `
                 -WorkingDirectory $InstallDir `
-                -Description "Launch Exanima Co-op.exe together with Rotulus"
+                -Description "Launch Exanima Co-op.exe together with Rotulus" `
+                -IconLocation $iconLoc
         }
 
-        if ($DesktopShortcut) {
+        $createDesktop = $DesktopShortcut.IsPresent
+        if ((-not $createDesktop) -and (-not $NonInteractive)) {
+            $deskReply = Read-Host "Create a Desktop shortcut for Rotulus Hub? [Y/n]"
+            if ([string]::IsNullOrWhiteSpace($deskReply) -or ($deskReply.Trim().ToLowerInvariant() -in @("y", "yes"))) {
+                $createDesktop = $true
+            }
+        }
+
+        if ($createDesktop) {
             $desktopDir = [Environment]::GetFolderPath("Desktop")
-            if ($null -ne $launchCoopCmdPath) {
-                New-WindowsShortcut -Shell $shell `
-                    -ShortcutPath (Join-Path $desktopDir "Launch Exanima Co-op + Rotulus.lnk") `
-                    -TargetPath $launchCoopCmdPath `
-                    -WorkingDirectory $InstallDir `
-                    -Description "Launch Exanima Co-op.exe together with Rotulus"
-            }
-            else {
-                New-WindowsShortcut -Shell $shell `
-                    -ShortcutPath (Join-Path $desktopDir "Start Rotulus.lnk") `
-                    -TargetPath $startCmdPath `
-                    -WorkingDirectory $InstallDir `
-                    -Description "Start the Rotulus controller sidecar for Exanima"
-            }
+            New-WindowsShortcut -Shell $shell `
+                -ShortcutPath (Join-Path $desktopDir "Rotulus Hub.lnk") `
+                -TargetPath $pywExe `
+                -Arguments "`"$cliPyPath`" gui" `
+                -WorkingDirectory $InstallDir `
+                -Description "Launch Rotulus Hub (Singleplayer, Multiplayer, Controller Settings & Updates)" `
+                -IconLocation $iconLoc
         }
         Write-Host "Created Start Menu shortcuts in: $startMenuDir"
     }
@@ -458,9 +525,6 @@ if __name__ == "__main__":
     }
 
     if ($shouldEnableAutoStart -and (-not $NoShortcuts)) {
-        $pyDir = Split-Path -Parent $pythonInfo.Executable
-        $pywCandidate = Join-Path $pyDir "pythonw.exe"
-        $pywExe = if (Test-Path -LiteralPath $pywCandidate) { $pywCandidate } else { $pythonInfo.Executable }
         $startupDir = [Environment]::GetFolderPath("Startup")
         New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
         $startupShell = New-Object -ComObject WScript.Shell
@@ -492,10 +556,9 @@ if __name__ == "__main__":
     Write-Host "  $steamLaunchOption"
     Write-Host ""
     Write-Host "Next steps:" -ForegroundColor Cyan
+    Write-Host "  rotulus gui        (or open 'Rotulus Hub' from Start Menu / Desktop)"
     Write-Host "  rotulus diagnose"
     Write-Host "  rotulus run"
-    Write-Host "  rotulus launch-coop --mod-dir `"C:\Path\To\ExanimaCoop`" --start-sidecar --exit-when-done"
-    Write-Host "  rotulus autostart enable"
     if (-not $NoPath) {
         Write-Host ""
         Write-Host "Note: If 'rotulus' is not recognized in an already-open terminal, open a new terminal window." -ForegroundColor Yellow

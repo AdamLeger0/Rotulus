@@ -186,7 +186,7 @@ tick_rate_hz = 1000
             with self.assertRaises(SystemExit) as ctx:
                 cli_main(["--version"])
         self.assertEqual(ctx.exception.code, 0)
-        self.assertIn("rotulus 0.2.0", buf.getvalue())
+        self.assertIn("rotulus 0.3.0", buf.getvalue())
 
 
 if __name__ == "__main__":

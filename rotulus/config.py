@@ -394,7 +394,7 @@ def validate_config(cfg: ControllerConfig) -> None:
     if cfg.schema_version != 1:
         errors.append(f"schema_version must be 1, got {cfg.schema_version!r}")
 
-    if cfg.backend.driver not in {"auto", "xinput", "sdl2", "noop"}:
+    if cfg.backend.driver not in {"auto", "xinput", "sdl2", "winmm", "noop"}:
         errors.append(f"backend.driver invalid: {cfg.backend.driver!r}")
     _check_int_range(cfg.backend.controller_index, 0, 3, "backend.controller_index", errors)
     _check_int_range(cfg.backend.poll_reconnect_ms, 100, 5000, "backend.poll_reconnect_ms", errors)
@@ -580,6 +580,24 @@ def ensure_default_config(path: Path, force: bool = False) -> Path:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     content = default_config_toml_text()
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(content, encoding="utf-8")
+    os.replace(tmp_path, path)
+    return path
+
+
+def save_config(cfg: ControllerConfig, path: Path) -> Path:
+    """Validate and atomically write *cfg* as TOML to *path*."""
+    if is_unsafe_mod_payload_path(path):
+        raise ConfigValidationError([f"Refusing to write config inside protected mod payload path: {path}"])
+
+    validate_config(cfg)
+    header = (
+        "# Rotulus Controller Configuration (Exanima + Veliathon/UnofficialExanimaMPMod)\n"
+        "# Persisted outside gui/game-files/ so mod updates never overwrite your settings.\n\n"
+    )
+    content = header + _serialize_toml(asdict(cfg))
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(path.suffix + ".tmp")
     tmp_path.write_text(content, encoding="utf-8")
     os.replace(tmp_path, path)

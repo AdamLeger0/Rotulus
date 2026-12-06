@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,6 +92,95 @@ def resolve_mod_dir(explicit_mod_dir: str | None, configured_mod_dir: str | None
     for candidate in (explicit_mod_dir, configured_mod_dir):
         if candidate is not None and candidate.strip():
             return Path(candidate).expanduser()
+    return None
+
+
+def _is_uemm_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and (path / EXPECTED_LAUNCHER_EXE).is_file()
+    except OSError:
+        return False
+
+
+def _scan_json_strings(node: object, out: list[str]) -> None:
+    if isinstance(node, str):
+        out.append(node)
+    elif isinstance(node, dict):
+        for val in node.values():
+            _scan_json_strings(val, out)
+    elif isinstance(node, list):
+        for item in node:
+            _scan_json_strings(item, out)
+
+
+def find_uemm_mod_dir(
+    configured_mod_dir: str | None = None,
+    steam_game_dir: Path | None = None,
+    appdata: str | None = None,
+) -> Path | None:
+    """Auto-discover a Veliathon/UnofficialExanimaMPMod directory (read-only, shallow scan)."""
+    if configured_mod_dir and configured_mod_dir.strip():
+        candidate = Path(configured_mod_dir.strip()).expanduser()
+        if _is_uemm_dir(candidate):
+            return candidate.resolve()
+
+    appdata_dir = appdata if appdata is not None else os.environ.get("APPDATA", "")
+    if appdata_dir.strip():
+        launcher_json = Path(appdata_dir) / "ExanimaCoop" / "launcher.json"
+        if launcher_json.is_file():
+            try:
+                parsed = json.loads(launcher_json.read_text(encoding="utf-8"))
+                strings: list[str] = []
+                _scan_json_strings(parsed, strings)
+                for raw in strings:
+                    p = Path(raw.strip())
+                    if _is_uemm_dir(p):
+                        return p.resolve()
+                    if p.name.lower() == EXPECTED_LAUNCHER_EXE.lower() and _is_uemm_dir(p.parent):
+                        return p.parent.resolve()
+            except (OSError, json.JSONDecodeError, ValueError):
+                pass
+
+    roots: list[Path] = []
+    user_home = Path.home()
+    for rel in ("Desktop", "Downloads", "Documents"):
+        roots.append(user_home / rel)
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        roots.append(Path(local_app))
+    for fixed in (Path("C:/Games"), Path("D:/Games")):
+        roots.append(fixed)
+    if steam_game_dir is not None:
+        roots.append(steam_game_dir.parent)
+        roots.append(steam_game_dir.parent.parent)
+
+    keywords = ("exanima", "coop", "co-op", "uemm", "mpmod")
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        norm_root = os.path.normcase(str(root))
+        if norm_root in seen:
+            continue
+        seen.add(norm_root)
+
+        if _is_uemm_dir(root):
+            return root.resolve()
+        try:
+            depth1 = [p for p in root.iterdir() if p.is_dir()]
+        except OSError:
+            continue
+        for child in depth1:
+            if _is_uemm_dir(child):
+                return child.resolve()
+            lname = child.name.lower()
+            if any(kw in lname for kw in keywords):
+                try:
+                    for grand in child.iterdir():
+                        if grand.is_dir() and _is_uemm_dir(grand):
+                            return grand.resolve()
+                except OSError:
+                    continue
     return None
 
 

@@ -6,10 +6,15 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+import webbrowser
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 EXANIMA_STEAM_APP_ID = "362490"
+STEAM_RUN_EXANIMA_URI = "steam://rungameid/362490"
+STEAM_CONTROLLER_CONFIG_URI = "steam://controllerconfig/362490"
+STEAM_GLOBAL_CONTROLLER_SETTINGS_URI = "steam://open/settings/controller"
+STEAM_EXANIMA_PROPERTIES_URI = "steam://gameproperties/362490"
 STARTUP_SHORTCUT_NAME = "Rotulus Background Sidecar.lnk"
 
 _MODERN_LIBRARY_PATH_RE = re.compile(r'"path"\s+"([^"]+)"', re.IGNORECASE)
@@ -99,6 +104,25 @@ def find_steam_exanima_dir(steam_root: Path | None = None) -> Path | None:
         if (game_dir / "Exanima.exe").is_file():
             return game_dir
     return None
+
+
+def open_steam_uri(uri: str) -> None:
+    """Open a Steam client URI (e.g. steam://controllerconfig/362490)."""
+    if sys.platform == "win32":
+        os.startfile(uri)  # type: ignore[attr-defined]
+    else:
+        webbrowser.open(uri)
+
+
+def launch_steam_exanima(manual_game_dir: Path | None = None, direct_exe: bool = False) -> None:
+    """Launch singleplayer Exanima via Steam URI or directly from Exanima.exe."""
+    if direct_exe and manual_game_dir is not None:
+        exe_path = manual_game_dir.expanduser().resolve() / "Exanima.exe"
+        if not exe_path.is_file():
+            raise FileNotFoundError(f"Exanima.exe not found at: {exe_path}")
+        subprocess.Popen([str(exe_path)], cwd=str(exe_path.parent))
+        return
+    open_steam_uri(STEAM_RUN_EXANIMA_URI)
 
 
 def inspect_steam_game_dir(game_dir: Path) -> SteamGameReport:

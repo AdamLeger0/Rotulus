@@ -34,7 +34,7 @@
       "properties": {
         "driver": {
           "type": "string",
-          "enum": ["auto", "xinput", "sdl2", "noop"]
+          "enum": ["auto", "xinput", "sdl2", "winmm", "noop"]
         },
         "controller_index": {
           "type": "integer",

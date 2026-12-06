@@ -10,7 +10,6 @@ from rotulus.backends.base import BackendUnavailableError
 from rotulus.types import Button, GamepadState
 
 ERROR_SUCCESS = 0
-ERROR_DEVICE_NOT_CONNECTED = 1167
 
 
 class XINPUT_GAMEPAD(ctypes.Structure):
@@ -41,7 +40,7 @@ class XInputBackend:
 
     _DLL_CANDIDATES = ("xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll")
 
-    def __init__(self, poll_reconnect_ms: int = 750) -> None:
+    def __init__(self, poll_reconnect_ms: int = 750, scan_all_slots: bool = False) -> None:
         if sys.platform != "win32":
             raise BackendUnavailableError("XInput is only supported on Windows")
 
@@ -66,16 +65,12 @@ class XInputBackend:
         self.name = f"xinput:{self._dll_name}"
         self._reconnect_ns = max(100, poll_reconnect_ms) * 1_000_000
         self._disconnected_until_ns: dict[int, int] = {}
+        self._scan_all_slots = scan_all_slots
 
-    def poll(self, controller_index: int, now_ns: int = 0) -> GamepadState:
-        if now_ns and controller_index in self._disconnected_until_ns:
-            if now_ns < self._disconnected_until_ns[controller_index]:
-                return GamepadState(connected=False, backend_name=self.name)
-
+    def _poll_slot(self, slot: int) -> GamepadState | None:
         state = XINPUT_STATE()
-        res = int(self._get_state(controller_index, ctypes.byref(state)))
+        res = int(self._get_state(slot, ctypes.byref(state)))
         if res == ERROR_SUCCESS:
-            self._disconnected_until_ns.pop(controller_index, None)
             gp = state.Gamepad
             return GamepadState(
                 connected=True,
@@ -89,8 +84,28 @@ class XInputBackend:
                 right_y=_normalize_axis(int(gp.sThumbRY)),
                 backend_name=self.name,
             )
+        return None
 
-        if res == ERROR_DEVICE_NOT_CONNECTED and now_ns:
+    def poll(self, controller_index: int, now_ns: int = 0) -> GamepadState:
+        if now_ns and controller_index in self._disconnected_until_ns:
+            if now_ns < self._disconnected_until_ns[controller_index]:
+                return GamepadState(connected=False, backend_name=self.name)
+
+        gp_state = self._poll_slot(controller_index)
+        if gp_state is not None:
+            self._disconnected_until_ns.pop(controller_index, None)
+            return gp_state
+
+        if self._scan_all_slots:
+            for alt_slot in (0, 1, 2, 3):
+                if alt_slot == controller_index:
+                    continue
+                alt_state = self._poll_slot(alt_slot)
+                if alt_state is not None:
+                    self._disconnected_until_ns.pop(controller_index, None)
+                    return alt_state
+
+        if now_ns:
             self._disconnected_until_ns[controller_index] = now_ns + self._reconnect_ns
 
         return GamepadState(connected=False, backend_name=self.name)

@@ -92,9 +92,20 @@ python -m rotulus --help
 
 ---
 
-## How to Use (Steam & Co-op Mod)
+## How to Use (Rotulus Hub GUI, Steam & Co-op Mod)
 
-> If you just installed via Option 1 or 2 and `rotulus` isn't recognized in an already-open terminal, open a new terminal window (or use the **Start Rotulus** Start Menu shortcut).
+### Easiest Way: Open **Rotulus Hub** (GUI)
+
+Open **Rotulus Hub** from your **Start Menu** or **Desktop** (or run `rotulus gui` / `rotulus-gui`).
+
+From one Steam-style window you can:
+- **Play Singleplayer** (*Exanima* via Steam or direct `Exanima.exe`)
+- **Play Multiplayer** (`Veliathon/UnofficialExanimaMPMod` / `Exanima Co-op.exe`)
+- **Configure Controller Settings** (deadzones, curves, smoothing, bindings) and jump straight to **Steam Controller Settings** (`steam://controllerconfig/362490`)
+- **Auto-detect or manually browse** your Steam *Exanima* and `UnofficialExanimaMPMod` folders
+- **Check & install GitHub updates** in one click without losing your config
+
+> If you just installed via Option 1 or 2 and `rotulus` isn't recognized in an already-open terminal, open a new terminal window (or use the **Rotulus Hub** shortcut).
 
 ### 1. Regular Steam *Exanima* (Steam Launch Option)
 
@@ -216,7 +227,7 @@ cmake --build native/build --config Release
 - [`install.ps1`](install.ps1) / [`install.bat`](install.bat) / [`uninstall.ps1`](uninstall.ps1) — Self-contained Windows installer & uninstaller.
 - [`config/default_config.toml`](config/default_config.toml) — Default Exanima-tuned TOML configuration.
 - [`config/controller.schema.json`](config/controller.schema.json) — Draft 2020-12 JSON Schema for all config sections.
-- [`rotulus/`](rotulus/__init__.py) — Pure-stdlib Python sidecar implementation (`paths.py`, `config.py`, `curves.py`, `combat.py`, `focus.py`, `dedup.py`, `launcher_bridge.py`, `scheduler.py`, `backends/`).
+- [`rotulus/`](rotulus/__init__.py) — Pure-stdlib Python sidecar & Steam-style Hub GUI (`gui.py`, `updater.py`, `steam.py`, `single_instance.py`, `hub_state.py`, `paths.py`, `config.py`, `curves.py`, `combat.py`, `focus.py`, `dedup.py`, `launcher_bridge.py`, `scheduler.py`, `backends/`).
 - [`native/`](native/CMakeLists.txt) — Optional C++17 native XInput / `GetLastInputInfo` helper library (`rotulus_abi.h`, `rotulus_xinput.cpp`).
 - [`docs/ARCHITECTURE_AND_HOOK_PLAN.md`](docs/ARCHITECTURE_AND_HOOK_PLAN.md) — Load/hook order, fallback behavior, and compatibility architecture.
 - [`docs/COOP_VERIFICATION_CHECKLIST.md`](docs/COOP_VERIFICATION_CHECKLIST.md) — Step-by-step single-player, host/client co-op, reconnect, chat/UI focus, and Steam Input test plan.
