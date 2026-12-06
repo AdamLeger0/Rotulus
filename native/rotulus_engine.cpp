@@ -237,7 +237,8 @@ void RotulusEngine::ResetRuntimeAndRelease() {
     accum_y_ = 0.0f;
     prev_r3_ = false;
     locked_cursor_needs_recenter_ = false;
-    lock_center_pulse_ms_ = 0.0f;
+    locked_align_hold_ms_ = 0.0f;
+    locked_recenter_ms_left_ = 0.0f;
     lt_pressed_ = false;
     rt_pressed_ = false;
     desired_keys_.fill(false);
@@ -316,9 +317,16 @@ void RotulusEngine::UpdateFreelookToggle(const GamepadState& gp) {
         smooth_ry_ = 0.0f;
         accum_x_ = 0.0f;
         accum_y_ = 0.0f;
-        if (!freelook_) {
+        if (freelook_) {
+            locked_cursor_needs_recenter_ = false;
+            locked_align_hold_ms_ = 0.0f;
+            locked_recenter_ms_left_ = 0.0f;
+        } else {
             locked_cursor_needs_recenter_ = true;
-            lock_center_pulse_ms_ = kPulseDurationMs;
+            locked_align_hold_ms_ = (cfg_.locked_camera_align_code == kOutNone)
+                                        ? 0.0f
+                                        : std::max(cfg_.locked_camera_settle_ms, 260.0f);
+            locked_recenter_ms_left_ = std::max(cfg_.locked_camera_settle_ms + 120.0f, 380.0f);
         }
         if (on_freelook_) {
             on_freelook_(freelook_);
@@ -408,16 +416,57 @@ void RotulusEngine::UpdateRightStickCursor(
         return;
     }
 
-    // Locked-camera look mode: Right Stick rotates camera (Left/Right) AND aims cursor around character.
-    if (smooth_rx_ < -cfg_.camera_turn_threshold) {
-        MarkDesiredOutput(cfg_.bindings[kActDpadLeft].output_code, true);
-    } else if (smooth_rx_ > cfg_.camera_turn_threshold) {
-        MarkDesiredOutput(cfg_.bindings[kActDpadRight].output_code, true);
+    // Locked-camera look mode: turns Exanima's camera AND steers the character look cursor simultaneously.
+    const float dt_ms = dt_s * 1000.0f;
+    const bool left_moving = (prev_sector_ >= 0);
+
+    if (cfg_.locked_camera_align_code == kOutMouseMiddle) {
+        // Optional MMB Orbit mode: holding Right Stick horizontally drags Middle Mouse Button to orbit camera.
+        if (std::fabs(smooth_rx_) > cfg_.camera_turn_threshold) {
+            MarkDesiredOutput(kOutMouseMiddle, true);
+            accum_x_ += smooth_rx_ * cfg_.cursor_speed * dt_s;
+            const int dx = static_cast<int>(accum_x_);
+            accum_x_ -= static_cast<float>(dx);
+            if (dx != 0) {
+                sink_.MoveCursorRelative(dx, 0);
+            }
+            locked_cursor_needs_recenter_ = true;
+            locked_recenter_ms_left_ = std::max(cfg_.locked_camera_settle_ms + 120.0f, 380.0f);
+            return;
+        }
+        accum_x_ = 0.0f;
+        if (locked_align_hold_ms_ > 0.0f) {
+            MarkDesiredOutput(cfg_.bindings[kActRightStick].output_code, true);
+            locked_align_hold_ms_ = std::max(0.0f, locked_align_hold_ms_ - dt_ms);
+        }
+        if (!left_moving) {
+            locked_recenter_ms_left_ = std::max(0.0f, locked_recenter_ms_left_ - dt_ms);
+            if (locked_recenter_ms_left_ <= 0.0f && locked_align_hold_ms_ <= 0.0f) {
+                locked_cursor_needs_recenter_ = false;
+            }
+        }
+    } else {
+        // Default synchronized Align mode: hold Exanima's Align Camera key (default 'V') while steering/moving,
+        // plus a brief settle tail so the camera finishes swinging behind the character after release or lock-back.
+        if (mag > 0.0f || left_moving) {
+            locked_cursor_needs_recenter_ = true;
+            locked_recenter_ms_left_ = std::max(cfg_.locked_camera_settle_ms + 120.0f, 380.0f);
+            locked_align_hold_ms_ = (cfg_.locked_camera_align_code == kOutNone)
+                                        ? 0.0f
+                                        : cfg_.locked_camera_settle_ms;
+            MarkDesiredOutput(cfg_.locked_camera_align_code, true);
+        } else {
+            if (locked_align_hold_ms_ > 0.0f) {
+                MarkDesiredOutput(cfg_.locked_camera_align_code, true);
+                locked_align_hold_ms_ = std::max(0.0f, locked_align_hold_ms_ - dt_ms);
+            }
+            locked_recenter_ms_left_ = std::max(0.0f, locked_recenter_ms_left_ - dt_ms);
+            if (locked_recenter_ms_left_ <= 0.0f && locked_align_hold_ms_ <= 0.0f) {
+                locked_cursor_needs_recenter_ = false;
+            }
+        }
     }
 
-    if (mag > 0.0f) {
-        locked_cursor_needs_recenter_ = true;
-    }
     if (!locked_cursor_needs_recenter_ ||
         client_rect.right <= client_rect.left ||
         client_rect.bottom <= client_rect.top) {
@@ -442,7 +491,7 @@ void RotulusEngine::UpdateRightStickCursor(
     const long err_x = goal_x - cursor_pos.x;
     const long err_y = goal_y - cursor_pos.y;
     if (std::abs(err_x) <= 2 && std::abs(err_y) <= 2) {
-        if (mag == 0.0f && std::fabs(smooth_rx_) < 0.01f && std::fabs(smooth_ry_) < 0.01f) {
+        if (mag == 0.0f && !left_moving && std::fabs(smooth_rx_) < 0.01f && std::fabs(smooth_ry_) < 0.01f) {
             locked_cursor_needs_recenter_ = false;
         }
         return;
@@ -515,10 +564,6 @@ void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms
     inputs[kActStart]         = start_ready;
 
     const float dt_ms = dt_s * 1000.0f;
-    if (lock_center_pulse_ms_ > 0.0f) {
-        MarkDesiredOutput(cfg_.bindings[kActRightStick].output_code, true);
-        lock_center_pulse_ms_ = std::max(0.0f, lock_center_pulse_ms_ - dt_ms);
-    }
     for (size_t i = kActRightTrigger; i < kActionCount; ++i) {
         const ActionBinding& bind = cfg_.bindings[i];
         ActionRuntime& rt = actions_[i];
@@ -591,9 +636,6 @@ void RotulusEngine::Tick(
             }
             if ((now_ms - rest_since_ms_) >= static_cast<uint64_t>(cfg_.auto_connect_rest_ms)) {
                 latched_ = true;
-                if (cfg_.locked_camera_mode && !freelook_) {
-                    locked_cursor_needs_recenter_ = true;
-                }
             }
         } else {
             rest_since_ms_ = 0;

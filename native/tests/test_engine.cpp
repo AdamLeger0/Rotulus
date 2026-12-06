@@ -277,75 +277,133 @@ void TestLockedCameraAndR3FreelookToggle() {
     cfg.cursor_smoothing_ms = 0.0f;
     cfg.cursor_curve = 1.0f;
     cfg.right_deadzone_pct = 0.0f;
-    cfg.locked_forward_offset_px = 100;
-    cfg.locked_aim_radius_x = 200;
-    cfg.locked_aim_radius_y = 150;
+    cfg.locked_camera_settle_ms = 260.0f;
+    cfg.locked_forward_offset_px = 140;
+    cfg.locked_aim_radius_x = 360;
+    cfg.locked_aim_radius_y = 180;
     cfg.locked_servo_gain = 1.0f;
     cfg.locked_servo_max_step_px = 120;
     engine.SetConfig(cfg);
 
-    const RECT rc{0, 0, 1920, 1080};  // center = (960, 540), forward = (960, 440)
+    const RECT rc{0, 0, 1920, 1080};  // center = (960, 540), forward = (960, 400)
     rotulus::GamepadState gp;
     gp.connected = true;
-    engine.Tick(gp, true, false, rc, sink.cursor_pos, 100, 0.01f);  // latch
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 100, 0.01f);  // latch (at rest: must NOT hold V)
+    assert(sink.keys_down.count('V') == 0);
 
-    // 1. Right Stick right (rx=0.8) -> rotates camera RIGHT (VK=39) AND steers cursor right of center
+    // 1. Right Stick right (rx=0.8) -> holds 'V' (NOT arrow keys) AND steers cursor right of center
     gp.rx = 0.8f;
     gp.ry = 0.0f;
     for (int i = 0; i < 6; ++i) {
         engine.Tick(gp, true, false, rc, sink.cursor_pos, 110 + i * 10, 0.01f);
     }
-    assert(sink.keys_down.count(39) == 1 && sink.keys_down.count(37) == 0);
-    assert(sink.cursor_pos.x > 1080);
+    assert(sink.keys_down.count('V') == 1);
+    assert(sink.keys_down.count(37) == 0 && sink.keys_down.count(39) == 0);
+    assert(sink.cursor_pos.x > 1100);
 
-    // 2. Right Stick left (rx=-0.8) -> rotates camera LEFT (VK=37) AND steers cursor left of center
+    // 2. Right Stick left (rx=-0.8) -> holds 'V' (NOT arrow keys) AND steers cursor left of center
     gp.rx = -0.8f;
     for (int i = 0; i < 8; ++i) {
         engine.Tick(gp, true, false, rc, sink.cursor_pos, 200 + i * 10, 0.01f);
     }
-    assert(sink.keys_down.count(37) == 1 && sink.keys_down.count(39) == 0);
-    assert(sink.cursor_pos.x < 840);
-
-    // 3. Release Right Stick -> stops camera rotation and re-centers cursor to (960, 440) with zero idle drift
-    gp.rx = 0.0f;
-    for (int i = 0; i < 8; ++i) {
-        engine.Tick(gp, true, false, rc, sink.cursor_pos, 300 + i * 10, 0.01f);
-    }
+    assert(sink.keys_down.count('V') == 1);
     assert(sink.keys_down.count(37) == 0 && sink.keys_down.count(39) == 0);
+    assert(sink.cursor_pos.x < 820);
+
+    // 3. Release Right Stick -> holds 'V' during settle window while cursor returns to (960, 400),
+    //    then releases 'V' after settle window with zero idle drift
+    gp.rx = 0.0f;
+    for (int i = 0; i < 5; ++i) {
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 300 + i * 20, 0.02f);  // 100ms elapsed
+    }
+    assert(sink.keys_down.count('V') == 1);
     assert(std::abs(sink.cursor_pos.x - 960) <= 2);
-    assert(std::abs(sink.cursor_pos.y - 440) <= 2);
+    assert(std::abs(sink.cursor_pos.y - 400) <= 2);
+
+    for (int i = 0; i < 5; ++i) {
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 400 + i * 50, 0.05f);  // > 260ms total
+    }
+    assert(sink.keys_down.count('V') == 0);
     const int settled_dx = sink.total_dx;
-    engine.Tick(gp, true, false, rc, sink.cursor_pos, 400, 0.01f);
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 700, 0.01f);
     assert(sink.total_dx == settled_dx);
 
-    // 4. Press R3 -> enters FREELOOK, does NOT pulse 'V', stops rotating camera, moves cursor freely
+    // 4. Left Stick movement in Locked Mode -> holds 'W' AND 'V'; releasing releases 'W' immediately, then 'V' after settle
+    gp.ly = 1.0f;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 710, 0.01f);
+    assert(sink.keys_down.count('W') == 1 && sink.keys_down.count('V') == 1);
+    gp.ly = 0.0f;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 720, 0.01f);
+    assert(sink.keys_down.count('W') == 0 && sink.keys_down.count('V') == 1);
+    for (int i = 0; i < 7; ++i) {
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 730 + i * 50, 0.05f);
+    }
+    assert(sink.keys_down.count('V') == 0);
+
+    // 5. Press R3 while 'V' is held -> enters FREELOOK, immediately releases 'V', moves cursor freely
+    gp.rx = 0.7f;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 1100, 0.01f);
+    assert(sink.keys_down.count('V') == 1);
+
     gp.buttons = rotulus::kBtnRightThumb;
-    engine.Tick(gp, true, false, rc, sink.cursor_pos, 410, 0.01f);
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 1110, 0.01f);
     assert(engine.IsFreelook());
     assert(last_freelook == true && freelook_events == 1);
     assert(sink.keys_down.count('V') == 0);
 
     gp.buttons = 0;
     gp.rx = 1.0f;
-    engine.Tick(gp, true, false, rc, sink.cursor_pos, 420, 0.05f);
-    assert(sink.keys_down.count(39) == 0);  // no camera rotation in freelook
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 1120, 0.05f);
+    assert(sink.keys_down.count('V') == 0);
+    assert(sink.keys_down.count(39) == 0);
     assert(sink.cursor_pos.x > 1000);
 
-    // 5. Press R3 again -> locks back, pulses 'V' (and releases after 35ms), and re-centers look cursor!
+    // 6. Press R3 again -> locks back, holds 'V' during settle window while re-centering look cursor, then releases 'V'
     gp.rx = 0.0f;
     gp.buttons = rotulus::kBtnRightThumb;
-    engine.Tick(gp, true, false, rc, sink.cursor_pos, 430, 0.01f);
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 1130, 0.01f);
     assert(!engine.IsFreelook());
     assert(last_freelook == false && freelook_events == 2);
     assert(sink.keys_down.count('V') == 1);
 
     gp.buttons = 0;
     for (int i = 0; i < 8; ++i) {
-        engine.Tick(gp, true, false, rc, sink.cursor_pos, 440 + i * 10, 0.01f);
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 1140 + i * 50, 0.05f);  // 400ms > 260ms
     }
     assert(sink.keys_down.count('V') == 0);
     assert(std::abs(sink.cursor_pos.x - 960) <= 2);
-    assert(std::abs(sink.cursor_pos.y - 440) <= 2);
+    assert(std::abs(sink.cursor_pos.y - 400) <= 2);
+}
+
+void TestLockedCameraMiddleMouseOrbitMode() {
+    MockInputSink sink;
+    rotulus::RotulusEngine engine(sink);
+    rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
+    cfg.auto_connect_rest_ms = 0;
+    cfg.cursor_smoothing_ms = 0.0f;
+    cfg.cursor_curve = 1.0f;
+    cfg.right_deadzone_pct = 0.0f;
+    cfg.cursor_speed = 1000.0f;
+    cfg.locked_camera_align_code = rotulus::kOutMouseMiddle;
+    cfg.camera_turn_threshold = 0.15f;
+    engine.SetConfig(cfg);
+
+    const RECT rc{0, 0, 1920, 1080};
+    rotulus::GamepadState gp;
+    gp.connected = true;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 100, 0.01f);  // latch
+
+    // Push Right Stick horizontally -> holds MOUSE_MIDDLE and emits horizontal relative delta
+    gp.rx = 0.8f;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 120, 0.05f);
+    assert(sink.mouse_down.count(rotulus::kOutMouseMiddle) == 1);
+    assert(sink.total_dx > 30);
+    assert(sink.total_dy == 0);
+
+    // Release Right Stick -> releases MOUSE_MIDDLE cleanly
+    gp.rx = 0.0f;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 140, 0.01f);
+    assert(sink.mouse_down.count(rotulus::kOutMouseMiddle) == 0);
 }
 
 void TestIniConfigRoundTrip() {
@@ -358,6 +416,8 @@ void TestIniConfigRoundTrip() {
     cfg.cursor_speed = 1234.5f;
     cfg.invert_y = true;
     cfg.locked_camera_mode = false;
+    cfg.locked_camera_align_code = 32;  // SPACE
+    cfg.locked_camera_settle_ms = 340.0f;
     cfg.camera_turn_threshold = 0.35f;
     cfg.locked_forward_offset_px = 90;
     cfg.bindings[rotulus::kActSouth].output_code = 'F';
@@ -371,6 +431,8 @@ void TestIniConfigRoundTrip() {
     assert(std::fabs(loaded.cursor_speed - 1234.5f) < 0.1f);
     assert(loaded.invert_y == true);
     assert(loaded.locked_camera_mode == false);
+    assert(loaded.locked_camera_align_code == 32);
+    assert(std::fabs(loaded.locked_camera_settle_ms - 340.0f) < 0.1f);
     assert(std::fabs(loaded.camera_turn_threshold - 0.35f) < 0.01f);
     assert(loaded.locked_forward_offset_px == 90);
     assert(loaded.bindings[rotulus::kActSouth].output_code == 'F');
@@ -442,6 +504,7 @@ int main() {
     TestSharedOutputOrLogic();
     TestHotasExclusionFilter();
     TestLockedCameraAndR3FreelookToggle();
+    TestLockedCameraMiddleMouseOrbitMode();
     TestZeroUITogglesAndChordSuppression();
     TestFocusLossAndDisconnectReleaseAll();
     TestIniConfigRoundTrip();

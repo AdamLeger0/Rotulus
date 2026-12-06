@@ -129,7 +129,8 @@ private:
     bool freelook_ = false;
     bool prev_r3_ = false;
     bool locked_cursor_needs_recenter_ = false;
-    float lock_center_pulse_ms_ = 0.0f;
+    float locked_align_hold_ms_ = 0.0f;
+    float locked_recenter_ms_left_ = 0.0f;
 
     // Trigger hysteresis
     bool lt_pressed_ = false;

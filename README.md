@@ -38,8 +38,9 @@ Everything is managed right inside Steam's built-in controller system:
 
 ## Tips for Camera, Menus, Sliders, Name Box & In-Game Toggle
 
-- **Centered Look + Camera Lock (Default):** Moving **Right Stick** both steers your look/aim cursor around your character AND rotates the camera (`Left`/`Right` arrows) so the camera stays centered behind where you look. Releasing Right Stick centers the look cursor forward cleanly.
-- **`R3` (Right Stick Click) — Freelook / Lock-Back:** Press **`R3`** anytime to unlock **Freelook / Free Cursor** (perfect for Main Menu, Inventory, looting, or glancing around without turning the camera). Press **`R3`** again to snap the camera back behind you (`V`) and re-lock centered look!
+- **Synchronized Look + Camera Turn (Default):** Moving **Right Stick** steers your look/aim cursor around your character AND holds *Exanima*'s Align Camera (`V`), so **the camera and your character turn smoothly together**. Moving **Left Stick** also keeps the camera aligned behind you, and releasing both sticks centers the look cursor ahead cleanly.
+- **`R3` (Right Stick Click) — Freelook / Lock-Back:** Press **`R3`** anytime to unlock **Freelook / Free Cursor** (for Main Menu, Inventory, looting, or glancing around freely). Press **`R3`** again to lock back and center the camera behind you (`V`)!
+- **Custom Camera Bind:** If you rebound *Exanima*'s Align Camera from `V` to `Spacebar`, set `LockedCameraAlignKey=SPACE` in `%APPDATA%\Rotulus\rotulus.ini` (or `MOUSE_MIDDLE` to use Middle Mouse Orbit drag instead).
 - **Zero-UI Instant Toggle:** Press **`F8`** (keyboard) or **`Back + Start`** together (controller) anytime in-game to pause/resume Rotulus immediately (rising beep = ON, falling beep = PAUSED).
 - **Menus & Character Sliders:** Click **`R3`** for free cursor if needed, move with **Right Stick**, and hold **`A` (Cross)** or **`RT`** to click buttons or drag sliders smoothly.
 - **Character Name Text Box:** Click the Name box with **`A`**, then type on your keyboard — or press **`Steam/Guide + X`** (in Steam Overlay / Big Picture) to open Steam's On-Screen Keyboard!
@@ -54,7 +55,7 @@ Everything is managed right inside Steam's built-in controller system:
 | Control | Action | Mode |
 | --- | --- | --- |
 | **Left Stick** | `W / A / S / D` (8-way + 6° hysteresis) | Hold |
-| **Right Stick** | Centered Look + Camera Rotation (`Free Cursor` when `R3` toggled) | Direct |
+| **Right Stick** | Synchronized Character Look + Camera Turn (`V`), or `Free Cursor` when `R3` toggled | Direct |
 | **`R3` (Right Stick Click)** | **Toggle Freelook / Lock Camera Back** (centers camera with `V` on lock) | Toggle |
 | **`A` / Cross** (`South`) | `MOUSE_LEFT` (Menu Click / Drag Sliders / Interact) | Hold |
 | **`RT` / `R2`** | `MOUSE_LEFT` (Swing / Attack) | Hold |

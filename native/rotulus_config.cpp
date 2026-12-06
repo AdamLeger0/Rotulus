@@ -147,9 +147,10 @@ void ClampConfig(RotulusConfig& cfg) {
     cfg.cursor_curve = ClampVal(cfg.cursor_curve, 0.5f, 4.0f);
     cfg.cursor_smoothing_ms = ClampVal(cfg.cursor_smoothing_ms, 0.0f, 100.0f);
     cfg.client_margin_px = ClampVal(cfg.client_margin_px, 0, 100);
+    cfg.locked_camera_settle_ms = ClampVal(cfg.locked_camera_settle_ms, 0.0f, 1000.0f);
     cfg.camera_turn_threshold = ClampVal(cfg.camera_turn_threshold, 0.05f, 0.90f);
     cfg.locked_forward_offset_px = ClampVal(cfg.locked_forward_offset_px, -300, 300);
-    cfg.locked_aim_radius_x = ClampVal(cfg.locked_aim_radius_x, 40, 600);
+    cfg.locked_aim_radius_x = ClampVal(cfg.locked_aim_radius_x, 40, 800);
     cfg.locked_aim_radius_y = ClampVal(cfg.locked_aim_radius_y, 40, 600);
     cfg.locked_servo_gain = ClampVal(cfg.locked_servo_gain, 0.10f, 1.0f);
     cfg.locked_servo_max_step_px = ClampVal(cfg.locked_servo_max_step_px, 4, 120);
@@ -307,6 +308,8 @@ bool LoadConfigFile(const std::wstring& path, RotulusConfig& out_cfg) {
             else if (ukey == "CLIENTMARGINPX") out_cfg.client_margin_px = ParseInt(val, out_cfg.client_margin_px);
             else if (ukey == "LOCKEDCAMERAMODE") out_cfg.locked_camera_mode = ParseBool(val, out_cfg.locked_camera_mode);
             else if (ukey == "RIGHTSTICKFREELOOKTOGGLE") out_cfg.right_stick_freelook_toggle = ParseBool(val, out_cfg.right_stick_freelook_toggle);
+            else if (ukey == "LOCKEDCAMERAALIGNKEY") out_cfg.locked_camera_align_code = ParseOutputCode(val, out_cfg.locked_camera_align_code);
+            else if (ukey == "LOCKEDCAMERASETTLEMS") out_cfg.locked_camera_settle_ms = ParseFloat(val, out_cfg.locked_camera_settle_ms);
             else if (ukey == "CAMERATURNTHRESHOLD") out_cfg.camera_turn_threshold = ParseFloat(val, out_cfg.camera_turn_threshold);
             else if (ukey == "LOCKEDFORWARDOFFSETPX") out_cfg.locked_forward_offset_px = ParseInt(val, out_cfg.locked_forward_offset_px);
             else if (ukey == "LOCKEDAIMRADIUSX") out_cfg.locked_aim_radius_x = ParseInt(val, out_cfg.locked_aim_radius_x);
@@ -381,6 +384,8 @@ bool SaveConfigFile(const std::wstring& path, const RotulusConfig& raw_cfg) {
             << "ClientMarginPx=" << cfg.client_margin_px << "\n"
             << "LockedCameraMode=" << (cfg.locked_camera_mode ? 1 : 0) << "\n"
             << "RightStickFreelookToggle=" << (cfg.right_stick_freelook_toggle ? 1 : 0) << "\n"
+            << "LockedCameraAlignKey=" << FormatOutputCode(cfg.locked_camera_align_code) << "\n"
+            << "LockedCameraSettleMs=" << cfg.locked_camera_settle_ms << "\n"
             << "CameraTurnThreshold=" << cfg.camera_turn_threshold << "\n"
             << "LockedForwardOffsetPx=" << cfg.locked_forward_offset_px << "\n"
             << "LockedAimRadiusX=" << cfg.locked_aim_radius_x << "\n"
