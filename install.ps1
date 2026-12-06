@@ -70,15 +70,16 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Write-Host "=== Rotulus Controller Installer ===" -ForegroundColor Cyan
 
-    $sourceRoot = $null
+    $distGameFiles = $null
     if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
-        if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot "dist\game-files\opengl32.dll")) -and
-            (Test-Path -LiteralPath (Join-Path $PSScriptRoot "dist\game-files\mods\rotulus\rotulus_controller.dll"))) {
-            $sourceRoot = $PSScriptRoot
+        $localDist = Join-Path $PSScriptRoot "dist\game-files"
+        if ((Test-Path -LiteralPath (Join-Path $localDist "opengl32.dll")) -and
+            (Test-Path -LiteralPath (Join-Path $localDist "mods\rotulus\rotulus_controller.dll"))) {
+            $distGameFiles = $localDist
         }
     }
 
-    if ($null -eq $sourceRoot) {
+    if ($null -eq $distGameFiles) {
         $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("rotulus_inst_" + [Guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
         $zipPath = Join-Path $tempRoot "rotulus.zip"
@@ -90,10 +91,11 @@ try {
         if ($null -eq $entry) {
             throw "Downloaded archive did not contain dist\game-files\mods\rotulus\rotulus_controller.dll."
         }
-        $sourceRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $entry.FullName)))
+        $distGameFiles = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $entry.FullName))
+        if (-not (Test-Path -LiteralPath (Join-Path $distGameFiles "opengl32.dll"))) {
+            throw "Downloaded archive is missing opengl32.dll alongside mods\rotulus\."
+        }
     }
-
-    $distGameFiles = Join-Path $sourceRoot "dist\game-files"
 
     if ([string]::IsNullOrWhiteSpace($GameDir)) {
         $detected = Find-SteamExanimaFolder
