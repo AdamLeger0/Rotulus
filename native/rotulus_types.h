@@ -81,7 +81,7 @@ inline constexpr std::array<ActionMeta, kActionCount> kActionTable = {{
     {kActRightShoulder, "RightShoulder", 160,            ActionMode::Hold},   // LSHIFT
     {kActLeftShoulder,  "LeftShoulder",  164,            ActionMode::Hold},   // LALT
     {kActWest,          "West",          9,              ActionMode::Pulse},  // TAB
-    {kActSouth,         "South",         'E',            ActionMode::Hold},
+    {kActSouth,         "South",         kOutMouseLeft,  ActionMode::Hold},   // A / Cross -> Left Click / Drag
     {kActNorth,         "North",         'I',            ActionMode::Pulse},
     {kActEast,          "East",          32,             ActionMode::Hold},   // SPACE
     {kActDpadUp,        "DpadUp",        'Q',            ActionMode::Pulse},
@@ -117,7 +117,7 @@ struct RotulusConfig {
     bool enabled = true;
     int backend = 0;            // 0=Auto (XInput/Steam -> SDL2 -> WinMM), 1=XInput, 2=SDL2, 3=WinMM
     int controller_index = 0;   // 0..3
-    int poll_hz = 240;          // 60..500
+    int poll_hz = 120;          // 60..500 (120Hz = crisp combat + zero menu lag)
     int auto_connect_rest_ms = 200;
     uint16_t toggle_key_vk = 119;  // F8
     bool toggle_chord_back_start = true;
@@ -139,7 +139,7 @@ struct RotulusConfig {
     float cursor_smoothing_ms = 12.0f;
     bool invert_y = false;
     bool clamp_to_client = true;
-    int client_margin_px = 8;
+    int client_margin_px = 2;
 
     // [Bindings] & [Modes]
     std::array<ActionBinding, kActionCount> bindings{};

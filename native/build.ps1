@@ -64,7 +64,7 @@ $batchLines = @(
     "echo [3/4] Compiling rotulus_controller.dll...",
     "cl.exe /nologo /std:c++17 /O2 /EHsc /W4 /MT /DNDEBUG /I`"$scriptDir`" /Fo`"$buildDir\\`" `"$ctrlCpp`" `"$cfgCpp`" `"$bkCpp`" `"$engCpp`" /link /DLL /DEF:`"$ctrlDef`" /OUT:`"$ctrlOut`" /IMPLIB:`"$buildDir\rotulus_controller.lib`" kernel32.lib user32.lib ole32.lib advapi32.lib || exit /b 1",
     "echo [4/4] Compiling native C++ unit tests...",
-    "cl.exe /nologo /std:c++17 /O2 /EHsc /W4 /MT /DNDEBUG /I`"$scriptDir`" /Fo`"$buildDir\\`" `"$testCpp`" `"$cfgCpp`" `"$engCpp`" /link /OUT:`"$testExe`" kernel32.lib user32.lib || exit /b 1"
+    "cl.exe /nologo /std:c++17 /O2 /EHsc /W4 /MT /DNDEBUG /I`"$scriptDir`" /Fo`"$buildDir\\`" `"$testCpp`" `"$cfgCpp`" `"$bkCpp`" `"$engCpp`" /link /OUT:`"$testExe`" kernel32.lib user32.lib ole32.lib || exit /b 1"
 )
 $cmdFile = Join-Path $buildDir "run_build.cmd"
 Set-Content -LiteralPath $cmdFile -Value ($batchLines -join "`r`n") -Encoding ASCII

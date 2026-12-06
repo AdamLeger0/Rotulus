@@ -72,7 +72,8 @@ private:
         float pulse_ms_left = 0.0f;
     };
 
-    void ApplyOutput(uint16_t output_code, bool down);
+    void MarkDesiredOutput(uint16_t output_code, bool down);
+    void CommitDesiredOutputs();
     void UpdateToggleState(const GamepadState& gp, bool is_focused, bool toggle_key_down, uint64_t now_ms);
     void UpdateLeftStickMovement(const GamepadState& gp);
     void UpdateRightStickCursor(const GamepadState& gp, float dt_s);
@@ -110,6 +111,8 @@ private:
     bool lt_pressed_ = false;
     bool rt_pressed_ = false;
 
+    std::array<bool, 256> desired_keys_{};
+    std::array<bool, 5> desired_mouse_{};
     std::array<ActionRuntime, kActionCount> actions_{};
 };
 

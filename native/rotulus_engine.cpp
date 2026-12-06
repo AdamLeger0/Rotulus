@@ -206,12 +206,21 @@ void RotulusEngine::SetPaused(bool paused, bool notify) {
     }
 }
 
-void RotulusEngine::ApplyOutput(uint16_t output_code, bool down) {
-    if (output_code == kOutNone) return;
+void RotulusEngine::MarkDesiredOutput(uint16_t output_code, bool down) {
+    if (!down || output_code == kOutNone) return;
     if (output_code >= kOutMouseLeft && output_code <= kOutMouseX2) {
-        sink_.SetMouseButton(output_code, down);
+        desired_mouse_[output_code - kOutMouseLeft] = true;
     } else if (output_code < 255) {
-        sink_.SetKey(output_code, down);
+        desired_keys_[output_code] = true;
+    }
+}
+
+void RotulusEngine::CommitDesiredOutputs() {
+    for (uint16_t vk = 1; vk < 255; ++vk) {
+        sink_.SetKey(vk, desired_keys_[vk]);
+    }
+    for (uint16_t mc = kOutMouseLeft; mc <= kOutMouseX2; ++mc) {
+        sink_.SetMouseButton(mc, desired_mouse_[mc - kOutMouseLeft]);
     }
 }
 
@@ -225,6 +234,8 @@ void RotulusEngine::ResetRuntimeAndRelease() {
     accum_y_ = 0.0f;
     lt_pressed_ = false;
     rt_pressed_ = false;
+    desired_keys_.fill(false);
+    desired_mouse_.fill(false);
     for (auto& act : actions_) {
         act.prev_input = false;
         act.output_down = false;
@@ -316,10 +327,10 @@ void RotulusEngine::UpdateLeftStickMovement(const GamepadState& gp) {
     const bool back  = (sector == 5 || sector == 6 || sector == 7);
     const bool right = (sector == 7 || sector == 0 || sector == 1);
 
-    ApplyOutput(cfg_.bindings[kActMoveForward].output_code, fwd);
-    ApplyOutput(cfg_.bindings[kActMoveLeft].output_code, left);
-    ApplyOutput(cfg_.bindings[kActMoveBack].output_code, back);
-    ApplyOutput(cfg_.bindings[kActMoveRight].output_code, right);
+    MarkDesiredOutput(cfg_.bindings[kActMoveForward].output_code, fwd);
+    MarkDesiredOutput(cfg_.bindings[kActMoveLeft].output_code, left);
+    MarkDesiredOutput(cfg_.bindings[kActMoveBack].output_code, back);
+    MarkDesiredOutput(cfg_.bindings[kActMoveRight].output_code, right);
 }
 
 void RotulusEngine::UpdateRightStickCursor(const GamepadState& gp, float dt_s) {
@@ -426,25 +437,18 @@ void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms
 
         switch (bind.mode) {
             case ActionMode::Hold: {
-                if (cur != rt.output_down) {
-                    rt.output_down = cur;
-                    ApplyOutput(bind.output_code, cur);
-                }
+                rt.output_down = cur;
                 break;
             }
             case ActionMode::Pulse: {
                 if (rising) {
                     rt.pulse_ms_left = kPulseDurationMs;
-                    if (!rt.output_down) {
-                        rt.output_down = true;
-                        ApplyOutput(bind.output_code, true);
-                    }
+                    rt.output_down = true;
                 } else if (rt.output_down) {
                     rt.pulse_ms_left -= dt_ms;
                     if (rt.pulse_ms_left <= 0.0f) {
                         rt.pulse_ms_left = 0.0f;
                         rt.output_down = false;
-                        ApplyOutput(bind.output_code, false);
                     }
                 }
                 break;
@@ -453,11 +457,11 @@ void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms
                 if (rising) {
                     rt.toggle_state = !rt.toggle_state;
                     rt.output_down = rt.toggle_state;
-                    ApplyOutput(bind.output_code, rt.output_down);
                 }
                 break;
             }
         }
+        MarkDesiredOutput(bind.output_code, rt.output_down);
         rt.prev_input = cur;
     }
 }
@@ -499,9 +503,12 @@ void RotulusEngine::Tick(
         }
     }
 
+    desired_keys_.fill(false);
+    desired_mouse_.fill(false);
     UpdateLeftStickMovement(gp);
     UpdateRightStickCursor(gp, dt_s);
     UpdateActionBindings(gp, now_ms, dt_s);
+    CommitDesiredOutputs();
     sink_.Flush();
 }
 

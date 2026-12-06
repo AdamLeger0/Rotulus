@@ -1,12 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$GameDir = "",
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Rotulus"),
-    [switch]$NoPath,
-    [switch]$NoShortcuts,
     [switch]$PurgeConfig,
-    [switch]$NonInteractive,
-    [switch]$Pause
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,36 +55,20 @@ function Test-IsRotulusOpenGLProxy {
     catch { return $false }
 }
 
-function Remove-UserPathEntry {
-    param([string]$Entry)
-    $norm = $Entry.TrimEnd('\').ToLowerInvariant()
-    $cur = [Environment]::GetEnvironmentVariable("Path", "User")
-    if ([string]::IsNullOrWhiteSpace($cur)) { return }
-    $kept = New-Object System.Collections.Generic.List[string]
-    $changed = $false
-    foreach ($p in ($cur -split ';')) {
-        if ([string]::IsNullOrWhiteSpace($p)) { continue }
-        if ($p.Trim().TrimEnd('\').ToLowerInvariant() -eq $norm) { $changed = $true; continue }
-        $kept.Add($p)
-    }
-    if ($changed) {
-        [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
-    }
-}
-
 try {
-    $InstallDir = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
-    $curLoc = [System.IO.Path]::GetFullPath((Get-Location).Path).TrimEnd('\')
-    if ($curLoc.Equals($InstallDir, [System.StringComparison]::OrdinalIgnoreCase) -or
-        $curLoc.StartsWith(($InstallDir + '\'), [System.StringComparison]::OrdinalIgnoreCase)) {
-        Set-Location -LiteralPath $env:USERPROFILE
-    }
-
     Write-Host "=== Rotulus Uninstaller ===" -ForegroundColor Cyan
 
     if ([string]::IsNullOrWhiteSpace($GameDir)) {
         $detected = Find-SteamExanimaFolder
-        if ($detected) { $GameDir = $detected }
+        if ($detected) {
+            $GameDir = $detected
+        }
+        elseif (-not $NonInteractive) {
+            $promptDir = Read-Host "Steam Exanima folder not auto-detected. Paste path to folder containing Exanima.exe"
+            if (-not [string]::IsNullOrWhiteSpace($promptDir)) {
+                $GameDir = $promptDir.Trim().Trim('"')
+            }
+        }
     }
 
     if (-not [string]::IsNullOrWhiteSpace($GameDir)) {
@@ -109,22 +89,6 @@ try {
         }
     }
 
-    if (-not $NoPath) {
-        Remove-UserPathEntry -Entry (Join-Path $InstallDir "bin")
-    }
-
-    if (-not $NoShortcuts) {
-        $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Rotulus"
-        if (Test-Path -LiteralPath $startMenu) { Remove-Item -LiteralPath $startMenu -Recurse -Force }
-        $desk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Rotulus Manager.lnk"
-        if (Test-Path -LiteralPath $desk) { Remove-Item -LiteralPath $desk -Force }
-    }
-
-    if (Test-Path -LiteralPath $InstallDir) {
-        Remove-Item -LiteralPath $InstallDir -Recurse -Force
-        Write-Host "Removed Manager directory: $InstallDir"
-    }
-
     $cfgDir = Join-Path $env:APPDATA "Rotulus"
     if ($PurgeConfig) {
         if (Test-Path -LiteralPath $cfgDir) {
@@ -136,12 +100,9 @@ try {
         Write-Host "Preserved configuration at: $cfgDir (pass -PurgeConfig to delete)"
     }
 
-    Write-Host "Rotulus uninstalled cleanly." -ForegroundColor Green
+    Write-Host "Rotulus uninstalled cleanly (UEMM & game files untouched)." -ForegroundColor Green
 }
 catch {
     Write-Host "ERROR: $_" -ForegroundColor Red
-    if ($Pause -and (-not $NonInteractive)) { Read-Host "Press Enter to exit" | Out-Null }
     exit 1
 }
-
-if ($Pause -and (-not $NonInteractive)) { Read-Host "Press Enter to exit" | Out-Null }

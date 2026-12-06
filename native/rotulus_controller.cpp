@@ -141,6 +141,7 @@ DWORD WINAPI WorkerLoop(LPVOID) {
 
     bool prev_connected = false;
     std::string prev_backend;
+    std::string prev_steam_status;
 
     while (g_running.load(std::memory_order_acquire)) {
         if (WaitForSingleObject(g_stop_event, 0) == WAIT_OBJECT_0) {
@@ -172,6 +173,11 @@ DWORD WINAPI WorkerLoop(LPVOID) {
 
         GamepadState gp;
         const bool connected = manager.Poll(cfg.backend, cfg.controller_index, now_ms, gp);
+        const char* si_cur = manager.GetSteamInputStatus();
+        if (si_cur && prev_steam_status != si_cur) {
+            prev_steam_status = si_cur;
+            LogLine("INFO", si_cur);
+        }
         if (connected != prev_connected || (connected && prev_backend != gp.backend_label)) {
             prev_connected = connected;
             prev_backend = connected ? gp.backend_label : "";
@@ -188,7 +194,9 @@ DWORD WINAPI WorkerLoop(LPVOID) {
         RECT client_rect = {};
         POINT cursor_pos = {};
         const bool focused = IsCurrentProcessForeground(fg_hwnd, client_rect, cursor_pos);
-        sink.SetClampRect(cfg.clamp_to_client, client_rect, cursor_pos, cfg.client_margin_px);
+        if (focused) {
+            sink.SetClampRect(cfg.clamp_to_client, client_rect, cursor_pos, cfg.client_margin_px);
+        }
 
         const bool toggle_key_down =
             focused && cfg.toggle_key_vk != 0 && ((GetAsyncKeyState(cfg.toggle_key_vk) & 0x8000) != 0);

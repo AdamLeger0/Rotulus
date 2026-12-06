@@ -6,6 +6,7 @@
 #include <set>
 #include <string>
 
+#include "../rotulus_backends.h"
 #include "../rotulus_config.h"
 #include "../rotulus_engine.h"
 #include "../rotulus_types.h"
@@ -150,13 +151,13 @@ void TestHoldPulseToggleModes() {
     gp.connected = true;
     engine.Tick(gp, true, false, 100, 0.01f);
 
-    // Hold mode: South (A) -> 'E'
+    // Hold mode: South (A) -> MOUSE_LEFT (slider drag / menu click)
     gp.buttons = rotulus::kBtnA;
     engine.Tick(gp, true, false, 110, 0.01f);
-    assert(sink.keys_down.count('E') == 1);
+    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 1);
     gp.buttons = 0;
     engine.Tick(gp, true, false, 120, 0.01f);
-    assert(sink.keys_down.count('E') == 0);
+    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 0);
 
     // Pulse mode: West (X) -> TAB for ~35ms then auto-releases even while held
     gp.buttons = rotulus::kBtnX;
@@ -296,11 +297,56 @@ void TestIniConfigRoundTrip() {
 
 }  // namespace
 
+void TestSharedOutputOrLogic() {
+    MockInputSink sink;
+    rotulus::RotulusEngine engine(sink);
+    rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
+    cfg.auto_connect_rest_ms = 0;
+    engine.SetConfig(cfg);
+
+    rotulus::GamepadState gp;
+    gp.connected = true;
+    engine.Tick(gp, true, false, 100, 0.01f);
+
+    // Hold A (MOUSE_LEFT), press RT (also MOUSE_LEFT), release RT -> MOUSE_LEFT must stay held!
+    gp.buttons = rotulus::kBtnA;
+    engine.Tick(gp, true, false, 110, 0.01f);
+    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 1);
+
+    gp.right_trigger = 0.9f;
+    engine.Tick(gp, true, false, 120, 0.01f);
+    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 1);
+
+    gp.right_trigger = 0.0f;
+    engine.Tick(gp, true, false, 130, 0.01f);
+    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 1);
+
+    gp.buttons = 0;
+    engine.Tick(gp, true, false, 140, 0.01f);
+    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 0);
+}
+
+void TestHotasExclusionFilter() {
+    // Reject Saitek X52 HOTAS even if axes/buttons look normal, or >20 buttons, or HID joystick
+    assert(!rotulus::IsAllowedWinMMGamepad(0x06A3, false, true, 6, 32));
+    assert(!rotulus::IsAllowedWinMMGamepad(0x06A3, true, false, 4, 14));
+    assert(!rotulus::IsAllowedWinMMGamepad(0x044F, false, true, 6, 16));
+    assert(!rotulus::IsAllowedWinMMGamepad(0x1234, false, false, 4, 24));
+    assert(!rotulus::IsAllowedWinMMGamepad(0x1234, false, true, 4, 14));
+
+    // Accept Switch Pro, PowerA, and Xbox gamepads
+    assert(rotulus::IsAllowedWinMMGamepad(0x057E, true, false, 4, 16));
+    assert(rotulus::IsAllowedWinMMGamepad(0x20D6, true, false, 4, 14));
+    assert(rotulus::IsAllowedWinMMGamepad(0x045E, true, false, 6, 10));
+}
+
 int main() {
     TestNeutralLatch();
     TestLeftStick8WayAndHysteresis();
     TestRightStickCursorAndInvertY();
     TestHoldPulseToggleModes();
+    TestSharedOutputOrLogic();
+    TestHotasExclusionFilter();
     TestZeroUITogglesAndChordSuppression();
     TestFocusLossAndDisconnectReleaseAll();
     TestIniConfigRoundTrip();

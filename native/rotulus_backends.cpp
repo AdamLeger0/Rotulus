@@ -12,9 +12,6 @@ namespace rotulus {
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// XInput definitions (dynamically loaded, zero import dependency)
-// ---------------------------------------------------------------------------
 struct XINPUT_GAMEPAD_POD {
     WORD wButtons;
     BYTE bLeftTrigger;
@@ -89,6 +86,33 @@ constexpr SdlButtonMap kSdlButtons[] = {
 };
 
 // ---------------------------------------------------------------------------
+// Steam Input flat API (read-only inspection via already-loaded steam_api64.dll)
+// ---------------------------------------------------------------------------
+using SteamInputAccessorFn = void*(__cdecl*)();
+using SteamInputInitFn = bool(__cdecl*)(void*, bool);
+using SteamInputRunFrameFn = void(__cdecl*)(void*, bool);
+using SteamInputGetConnectedFn = int(__cdecl*)(void*, uint64_t*);
+using SteamInputGetGamepadIndexFn = int(__cdecl*)(void*, uint64_t);
+using SteamInputGetInputTypeFn = int(__cdecl*)(void*, uint64_t);
+
+const char* SteamInputTypeName(int t) {
+    switch (t) {
+        case 1:  return "Steam Controller";
+        case 2:  return "Xbox 360";
+        case 3:  return "Xbox One/Series";
+        case 4:  return "Generic Gamepad";
+        case 5:  return "PlayStation 4";
+        case 8:  return "Switch Joy-Con Pair";
+        case 9:  return "Switch Joy-Con";
+        case 10: return "Switch Pro";
+        case 12: return "PlayStation 3";
+        case 13: return "DualSense (PS5)";
+        case 14: return "Steam Deck";
+        default: return "Steam Controller/Pad";
+    }
+}
+
+// ---------------------------------------------------------------------------
 // WinMM dynamic API definitions (explicitly System32\winmm.dll)
 // ---------------------------------------------------------------------------
 using joyGetNumDevsFn = UINT(WINAPI*)();
@@ -111,6 +135,19 @@ struct WinMMDevice {
     int priority = 2;
 };
 
+bool IsFlightStickOrWheelVid(uint16_t vid) {
+    switch (vid) {
+        case 0x06A3:  // Saitek / Logitech X52 / Flight
+        case 0x044F:  // Thrustmaster HOTAS / Wheels
+        case 0x231D:  // VKB-Sim
+        case 0x3344:  // VIRPIL
+        case 0x0738:  // Mad Catz flight sticks
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool IsSwitchOrSonyVid(WORD vid) {
     switch (vid) {
         case 0x20D6:  // PowerA
@@ -123,6 +160,10 @@ bool IsSwitchOrSonyVid(WORD vid) {
         default:
             return false;
     }
+}
+
+bool IsKnownGamepadVid(uint16_t vid) {
+    return IsSwitchOrSonyVid(static_cast<WORD>(vid)) || vid == 0x045E || vid == 0x046D;
 }
 
 float NormalizeUnsignedAxis(DWORD val, UINT min_v, UINT max_v, bool invert) {
@@ -168,17 +209,47 @@ std::string WideToUtf8(const std::wstring& w) {
 
 }  // namespace
 
+bool IsAllowedWinMMGamepad(
+    uint16_t vid,
+    bool is_hid_gamepad,
+    bool is_hid_joystick,
+    uint32_t num_axes,
+    uint32_t num_buttons) {
+    if (IsFlightStickOrWheelVid(vid) || is_hid_joystick) {
+        return false;
+    }
+    if (num_buttons > 20 || num_axes < 2) {
+        return false;
+    }
+    if (is_hid_gamepad || IsKnownGamepadVid(vid)) {
+        return true;
+    }
+    return num_axes >= 4 && num_axes <= 6 && num_buttons >= 8 && num_buttons <= 18;
+}
+
 struct ControllerManager::Impl {
     std::wstring mod_dir;
     std::wstring user_data_dir;
     bool com_initialized = false;
 
-    // XInput
+    // XInput (native Xbox + Steam Input virtual XInput)
     HMODULE xinput_dll = nullptr;
     XInputGetStateFn xinput_get = nullptr;
     XInputSetStateFn xinput_set = nullptr;
     char xinput_name[32] = "xinput";
     int last_xinput_slot = -1;
+
+    // Steam Input diagnostic probe
+    bool steam_api_probed = false;
+    bool steam_input_inited = false;
+    void* steam_input_iface = nullptr;
+    SteamInputInitFn si_init = nullptr;
+    SteamInputRunFrameFn si_run = nullptr;
+    SteamInputGetConnectedFn si_get_conn = nullptr;
+    SteamInputGetGamepadIndexFn si_get_gp_idx = nullptr;
+    SteamInputGetInputTypeFn si_get_type = nullptr;
+    uint64_t next_steam_probe_ms = 0;
+    char steam_status[160] = "Steam Input not active";
 
     // SDL2
     HMODULE sdl_dll = nullptr;
@@ -196,7 +267,6 @@ struct ControllerManager::Impl {
     SDL_GameControllerNameFn sdl_name = nullptr;
     SDL_GameControllerRumbleFn sdl_rumble = nullptr;
     void* sdl_handle = nullptr;
-    int sdl_bound_index = -1;
     uint32_t sdl_packet = 0;
 
     // WinMM
@@ -212,6 +282,7 @@ struct ControllerManager::Impl {
     // Active backend tracking: 0=none, 1=xinput, 2=sdl2, 3=winmm
     int active_backend = 0;
     uint64_t next_auto_probe_ms = 0;
+    uint64_t next_xinput_promote_ms = 0;
 
     void InitXInput() {
         const wchar_t* candidates[] = {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"};
@@ -229,6 +300,66 @@ struct ControllerManager::Impl {
             xinput_set = reinterpret_cast<XInputSetStateFn>(GetProcAddress(m, "XInputSetState"));
             std::snprintf(xinput_name, sizeof(xinput_name), "%s", labels[i]);
             return;
+        }
+    }
+
+    void ProbeSteamInputOnce(uint64_t now_ms) {
+        if (now_ms && now_ms < next_steam_probe_ms) return;
+        next_steam_probe_ms = now_ms + 1000;
+
+        if (!steam_api_probed) {
+            HMODULE sapi = GetModuleHandleW(L"steam_api64.dll");
+            if (!sapi) {
+                std::snprintf(steam_status, sizeof(steam_status), "steam_api64.dll not loaded");
+                return;
+            }
+            steam_api_probed = true;
+            auto accessor = reinterpret_cast<SteamInputAccessorFn>(GetProcAddress(sapi, "SteamAPI_SteamInput_v006"));
+            si_init = reinterpret_cast<SteamInputInitFn>(GetProcAddress(sapi, "SteamAPI_ISteamInput_Init"));
+            si_run = reinterpret_cast<SteamInputRunFrameFn>(GetProcAddress(sapi, "SteamAPI_ISteamInput_RunFrame"));
+            si_get_conn = reinterpret_cast<SteamInputGetConnectedFn>(
+                GetProcAddress(sapi, "SteamAPI_ISteamInput_GetConnectedControllers"));
+            si_get_gp_idx = reinterpret_cast<SteamInputGetGamepadIndexFn>(
+                GetProcAddress(sapi, "SteamAPI_ISteamInput_GetGamepadIndexForController"));
+            si_get_type = reinterpret_cast<SteamInputGetInputTypeFn>(
+                GetProcAddress(sapi, "SteamAPI_ISteamInput_GetInputTypeForHandle"));
+
+            if (!accessor || !si_init || !si_run || !si_get_conn || !si_get_gp_idx || !si_get_type) {
+                std::snprintf(steam_status, sizeof(steam_status), "Steam Input exports unavailable");
+                return;
+            }
+            steam_input_iface = accessor();
+            if (!steam_input_iface) {
+                steam_api_probed = false;  // Exanima hasn't initialized SteamAPI yet; retry later
+                std::snprintf(steam_status, sizeof(steam_status), "Waiting for SteamAPI_Init");
+                return;
+            }
+            steam_input_inited = si_init(steam_input_iface, false);
+        }
+
+        if (!steam_input_iface || !steam_input_inited) return;
+        si_run(steam_input_iface, false);
+        uint64_t handles[16] = {};
+        const int count = si_get_conn(steam_input_iface, handles);
+        if (count <= 0) {
+            std::snprintf(steam_status, sizeof(steam_status), "Steam Input: 0 controllers (or Steam Input disabled)");
+            return;
+        }
+        const int type_id = si_get_type(steam_input_iface, handles[0]);
+        const int gp_idx = si_get_gp_idx(steam_input_iface, handles[0]);
+        if (gp_idx >= 0) {
+            std::snprintf(
+                steam_status,
+                sizeof(steam_status),
+                "Steam Input active: %s -> XInput slot %d",
+                SteamInputTypeName(type_id),
+                gp_idx);
+        } else {
+            std::snprintf(
+                steam_status,
+                sizeof(steam_status),
+                "Steam Input active: %s (KB/Mouse layout active; use Gamepad template for Rotulus)",
+                SteamInputTypeName(type_id));
         }
     }
 
@@ -283,6 +414,13 @@ struct ControllerManager::Impl {
 
         sdl_dll = m;
         sdl_ready = true;
+    }
+
+    void CloseSDL2Handle() {
+        if (sdl_handle && sdl_close) {
+            sdl_close(sdl_handle);
+            sdl_handle = nullptr;
+        }
     }
 
     void InitWinMM() {
@@ -341,9 +479,7 @@ struct ControllerManager::Impl {
         sdl_update();
 
         if (sdl_handle && !sdl_attached(sdl_handle)) {
-            sdl_close(sdl_handle);
-            sdl_handle = nullptr;
-            sdl_bound_index = -1;
+            CloseSDL2Handle();
         }
 
         if (!sdl_handle) {
@@ -353,9 +489,6 @@ struct ControllerManager::Impl {
                 if (!sdl_is_gc(j)) continue;
                 if (gc_seen == controller_index) {
                     sdl_handle = sdl_open(j);
-                    if (sdl_handle) {
-                        sdl_bound_index = j;
-                    }
                     break;
                 }
                 ++gc_seen;
@@ -390,7 +523,6 @@ struct ControllerManager::Impl {
         winmm_devices.clear();
         if (!joy_num_devs || !joy_get_pos || !joy_get_caps) return;
 
-        // Discover RawInput HID Gamepad (Usage 5) vs Joystick (Usage 4)
         std::vector<uint32_t> hid_gamepads;
         std::vector<uint32_t> hid_joysticks;
         UINT raw_count = 0;
@@ -430,6 +562,12 @@ struct ControllerManager::Impl {
             JOYCAPSW caps = {};
             if (joy_get_caps(slot, &caps, sizeof(caps)) != JOYERR_NOERROR) continue;
 
+            const bool is_gp = contains_vid_pid(hid_gamepads, caps.wMid, caps.wPid);
+            const bool is_joy = contains_vid_pid(hid_joysticks, caps.wMid, caps.wPid);
+            if (!IsAllowedWinMMGamepad(caps.wMid, is_gp, is_joy, caps.wNumAxes, caps.wNumButtons)) {
+                continue;  // Strictly skip flight sticks / HOTAS / non-gamepads!
+            }
+
             WinMMDevice d;
             d.slot = slot;
             d.vid = caps.wMid;
@@ -443,17 +581,7 @@ struct ControllerManager::Impl {
             d.r_min = caps.wRmin; d.r_max = caps.wRmax;
             d.u_min = caps.wUmin; d.u_max = caps.wUmax;
             d.v_min = caps.wVmin; d.v_max = caps.wVmax;
-
-            if (IsSwitchOrSonyVid(d.vid) || d.vid == 0x045E || d.vid == 0x046D ||
-                contains_vid_pid(hid_gamepads, d.vid, d.pid)) {
-                d.priority = 0;
-            } else if (!contains_vid_pid(hid_joysticks, d.vid, d.pid) &&
-                       d.num_axes >= 4 && d.num_axes <= 8 &&
-                       d.num_buttons >= 8 && d.num_buttons <= 20) {
-                d.priority = 1;
-            } else {
-                d.priority = 2;
-            }
+            d.priority = (is_gp || IsKnownGamepadVid(d.vid)) ? 0 : 1;
             winmm_devices.push_back(d);
         }
 
@@ -575,10 +703,7 @@ void ControllerManager::Init(const std::wstring& mod_dir, const std::wstring& us
 void ControllerManager::Shutdown() {
     if (!impl_) return;
 
-    if (impl_->sdl_handle && impl_->sdl_close) {
-        impl_->sdl_close(impl_->sdl_handle);
-        impl_->sdl_handle = nullptr;
-    }
+    impl_->CloseSDL2Handle();
     if (impl_->sdl_ready && impl_->sdl_quit_sub) {
         impl_->sdl_quit_sub(kSdlInitGameController);
         impl_->sdl_ready = false;
@@ -607,6 +732,8 @@ bool ControllerManager::Poll(int backend_mode, int controller_index, uint64_t no
     out_state = GamepadState{};
     if (!impl_) return false;
 
+    impl_->ProbeSteamInputOnce(now_ms);
+
     if (backend_mode == 1) {
         if (impl_->PollXInput(controller_index, false, out_state)) {
             impl_->active_backend = 1;
@@ -632,7 +759,18 @@ bool ControllerManager::Poll(int backend_mode, int controller_index, uint64_t no
         return false;
     }
 
-    // Auto mode: poll active backend immediately; if disconnected, probe XInput -> SDL2 -> WinMM.
+    // Auto mode: Always promote to XInput (Steam Input virtual XInput / native Xbox) if it comes online.
+    if (impl_->active_backend != 1 && now_ms >= impl_->next_xinput_promote_ms) {
+        impl_->next_xinput_promote_ms = now_ms + 500;
+        GamepadState x_probe;
+        if (impl_->PollXInput(controller_index, true, x_probe)) {
+            impl_->CloseSDL2Handle();
+            impl_->active_backend = 1;
+            out_state = x_probe;
+            return true;
+        }
+    }
+
     if (impl_->active_backend == 1 && impl_->PollXInput(controller_index, true, out_state)) return true;
     if (impl_->active_backend == 2 && impl_->PollSDL2(controller_index, out_state)) return true;
     if (impl_->active_backend == 3 && impl_->PollWinMM(controller_index, now_ms, out_state)) return true;
@@ -668,6 +806,10 @@ void ControllerManager::PulseRumble(uint16_t strength, uint32_t duration_ms) {
     } else if (impl_->active_backend == 2 && impl_->sdl_rumble && impl_->sdl_handle) {
         impl_->sdl_rumble(impl_->sdl_handle, strength, strength, duration_ms);
     }
+}
+
+const char* ControllerManager::GetSteamInputStatus() const {
+    return impl_ ? impl_->steam_status : "";
 }
 
 }  // namespace rotulus
