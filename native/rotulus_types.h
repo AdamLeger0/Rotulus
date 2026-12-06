@@ -81,15 +81,15 @@ inline constexpr std::array<ActionMeta, kActionCount> kActionTable = {{
     {kActRightShoulder, "RightShoulder", 160,            ActionMode::Hold},   // LSHIFT
     {kActLeftShoulder,  "LeftShoulder",  164,            ActionMode::Hold},   // LALT
     {kActWest,          "West",          9,              ActionMode::Pulse},  // TAB
-    {kActSouth,         "South",         kOutMouseLeft,  ActionMode::Hold},   // A / Cross -> Left Click / Drag
+    {kActSouth,         "South",         'Q',            ActionMode::Hold},   // A / Cross -> Use Power
     {kActNorth,         "North",         'I',            ActionMode::Pulse},
     {kActEast,          "East",          32,             ActionMode::Hold},   // SPACE
-    {kActDpadUp,        "DpadUp",        'Q',            ActionMode::Pulse},
-    {kActDpadDown,      "DpadDown",      'R',            ActionMode::Pulse},
+    {kActDpadUp,        "DpadUp",        'F',            ActionMode::Pulse},  // Flip Weapon
+    {kActDpadDown,      "DpadDown",      'R',            ActionMode::Pulse},  // Switch Weapon
     {kActDpadLeft,      "DpadLeft",      37,             ActionMode::Hold},   // LEFT
     {kActDpadRight,     "DpadRight",     39,             ActionMode::Hold},   // RIGHT
-    {kActLeftStick,     "LeftStick",     'C',            ActionMode::Pulse},
-    {kActRightStick,    "RightStick",    'V',            ActionMode::Pulse},
+    {kActLeftStick,     "LeftStick",     'V',            ActionMode::Pulse},  // Recenter Camera
+    {kActRightStick,    "RightStick",    'X',            ActionMode::Toggle}, // Crouch (toggle)
     {kActBack,          "Back",          'J',            ActionMode::Pulse},
     {kActStart,         "Start",         27,             ActionMode::Pulse},  // ESC
 }};

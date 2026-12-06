@@ -263,21 +263,22 @@ void TestFreeCursorModeEdgeReachAndUiClicks() {
     sink.cursor_pos = rotulus::ClampPointToClientRect(rc, cfg.client_margin_px, sink.cursor_pos);
     assert(sink.cursor_pos.x == 1919 && sink.cursor_pos.y == 0);
 
-    // Click A and RT while at edge -> LMB works cleanly, cursor does not snap back on release
+    // Click RT (MOUSE_LEFT) and hold A ('Q' Power) while at edge -> no center snap-back
     gp.rx = 0.0f;
     gp.ry = 0.0f;
-    gp.buttons = rotulus::kBtnA;
+    gp.right_trigger = 0.9f;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 450, 0.02f);
     assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 1);
     assert(sink.cursor_pos.x == 1919 && sink.cursor_pos.y == 0);
 
-    gp.buttons = 0;
-    gp.right_trigger = 0.9f;
-    engine.Tick(gp, true, false, rc, sink.cursor_pos, 470, 0.02f);
-    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 1);
     gp.right_trigger = 0.0f;
-    engine.Tick(gp, true, false, rc, sink.cursor_pos, 490, 0.02f);
+    gp.buttons = rotulus::kBtnA;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 470, 0.02f);
     assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 0);
+    assert(sink.keys_down.count('Q') == 1);
+    gp.buttons = 0;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 490, 0.02f);
+    assert(sink.keys_down.count('Q') == 0);
 
     // Toggle manual Free-Cursor via LB+Back -> must NOT leak LALT (164) or J ('J')
     gp.buttons = rotulus::kBtnLB | rotulus::kBtnBack;
@@ -339,7 +340,7 @@ void TestAutoUiDetectionSwitchesToFreeCursor() {
     assert(bridge.last_tie_enabled == true);
 }
 
-void TestR3OneShotAlignAndNoVHoldShake() {
+void TestL3OneShotAlignR3CrouchAndNoVHoldShake() {
     MockInputSink sink;
     MockAlignmentBridge bridge;
     bridge.ui_open = false;
@@ -375,19 +376,33 @@ void TestR3OneShotAlignAndNoVHoldShake() {
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 250, 0.02f);
     assert(std::fabs(bridge.last_orbit_stick_x) < 1e-4f);
 
-    // R3 press with available direct bridge invokes RequestOneShotCameraAlign() without 'V' warp
+    // R3 toggles Crouch ('X') WITHOUT calling RequestOneShotCameraAlign()
+    gp.buttons = rotulus::kBtnRightThumb;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 260, 0.01f);
+    assert(sink.keys_down.count('X') == 1);
+    assert(bridge.oneshot_align_calls == 0);
+    gp.buttons = 0;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 265, 0.01f);
+    assert(sink.keys_down.count('X') == 1);
     gp.buttons = rotulus::kBtnRightThumb;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 270, 0.01f);
+    assert(sink.keys_down.count('X') == 0);
+    gp.buttons = 0;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 275, 0.01f);
+
+    // L3 press with available direct bridge invokes RequestOneShotCameraAlign() without 'V' warp
+    gp.buttons = rotulus::kBtnLeftThumb;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 280, 0.01f);
     assert(bridge.oneshot_align_calls == 1);
     assert(sink.keys_down.count('V') == 0);
 
     gp.buttons = 0;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 290, 0.02f);
 
-    // When bridge is unavailable (fallback mode), R3 emits one-shot 35ms 'V' pulse and releases cleanly
+    // When bridge is unavailable (fallback mode), L3 emits one-shot 35ms 'V' pulse and releases cleanly
     bridge.available = false;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 310, 0.01f);
-    gp.buttons = rotulus::kBtnRightThumb;
+    gp.buttons = rotulus::kBtnLeftThumb;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 320, 0.01f);
     assert(sink.keys_down.count('V') == 1);
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 370, 0.05f);
@@ -557,6 +572,7 @@ void TestAlignmentStateTransitionConnection() {
     rotulus::RotulusEngine engine(sink, nullptr, nullptr, &bridge);
     rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
     cfg.auto_connect_rest_ms = 0;
+    cfg.bindings[rotulus::kActSouth].output_code = rotulus::kOutMouseLeft;
     engine.SetConfig(cfg);
 
     rotulus::GamepadState gp;
@@ -766,30 +782,55 @@ void TestHoldPulseToggleModes() {
     gp.connected = true;
     engine.Tick(gp, true, false, 100, 0.01f);
 
-    // Hold mode: South (A) -> MOUSE_LEFT (slider drag / menu click)
+    // Hold mode: South (A) -> 'Q' (Use Power) while held
     gp.buttons = rotulus::kBtnA;
     engine.Tick(gp, true, false, 110, 0.01f);
-    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 1);
+    assert(sink.keys_down.count('Q') == 1);
     gp.buttons = 0;
     engine.Tick(gp, true, false, 120, 0.01f);
-    assert(sink.mouse_down.count(rotulus::kOutMouseLeft) == 0);
+    assert(sink.keys_down.count('Q') == 0);
 
-    // Pulse mode: West (X) -> TAB for ~35ms then auto-releases even while held
+    // Pulse mode: West (X) -> TAB, DpadUp -> 'F' (Flip Weapon), DpadDown -> 'R' (Switch Weapon)
     gp.buttons = rotulus::kBtnX;
     engine.Tick(gp, true, false, 130, 0.010f);
     assert(sink.keys_down.count(9) == 1);
     engine.Tick(gp, true, false, 170, 0.040f);
     assert(sink.keys_down.count(9) == 0);
 
+    gp.buttons = rotulus::kBtnDpadUp;
+    engine.Tick(gp, true, false, 172, 0.010f);
+    assert(sink.keys_down.count('F') == 1);
+    engine.Tick(gp, true, false, 215, 0.045f);
+    assert(sink.keys_down.count('F') == 0);
+
+    gp.buttons = rotulus::kBtnDpadDown;
+    engine.Tick(gp, true, false, 220, 0.010f);
+    assert(sink.keys_down.count('R') == 1);
+    engine.Tick(gp, true, false, 265, 0.045f);
+    assert(sink.keys_down.count('R') == 0);
+    gp.buttons = 0;
+
+    // Toggle mode: R3 -> 'X' (Crouch) toggles on/off cleanly
+    gp.buttons = rotulus::kBtnRightThumb;
+    engine.Tick(gp, true, false, 270, 0.01f);
+    assert(sink.keys_down.count('X') == 1);
+    gp.buttons = 0;
+    engine.Tick(gp, true, false, 280, 0.01f);
+    assert(sink.keys_down.count('X') == 1);
+    gp.buttons = rotulus::kBtnRightThumb;
+    engine.Tick(gp, true, false, 290, 0.01f);
+    assert(sink.keys_down.count('X') == 0);
+    gp.buttons = 0;
+
     // Toggle mode: East (B) -> SPACE toggles on first press, off on second press
     gp.buttons = rotulus::kBtnB;
-    engine.Tick(gp, true, false, 180, 0.01f);
+    engine.Tick(gp, true, false, 300, 0.01f);
     assert(sink.keys_down.count(32) == 1);
     gp.buttons = 0;
-    engine.Tick(gp, true, false, 190, 0.01f);
+    engine.Tick(gp, true, false, 310, 0.01f);
     assert(sink.keys_down.count(32) == 1);
     gp.buttons = rotulus::kBtnB;
-    engine.Tick(gp, true, false, 200, 0.01f);
+    engine.Tick(gp, true, false, 320, 0.01f);
     assert(sink.keys_down.count(32) == 0);
 }
 
@@ -803,6 +844,7 @@ void TestZeroUITogglesAndChordSuppression() {
     });
     rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
     cfg.auto_connect_rest_ms = 0;
+    cfg.bindings[rotulus::kActSouth].output_code = rotulus::kOutMouseLeft;
     engine.SetConfig(cfg);
 
     rotulus::GamepadState gp;
@@ -847,6 +889,7 @@ void TestFocusLossAndDisconnectReleaseAll() {
     rotulus::RotulusEngine engine(sink);
     rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
     cfg.auto_connect_rest_ms = 0;
+    cfg.bindings[rotulus::kActSouth].output_code = rotulus::kOutMouseLeft;
     engine.SetConfig(cfg);
 
     rotulus::GamepadState gp;
@@ -976,6 +1019,7 @@ void TestSharedOutputOrLogic() {
     rotulus::RotulusEngine engine(sink);
     rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
     cfg.auto_connect_rest_ms = 0;
+    cfg.bindings[rotulus::kActSouth].output_code = rotulus::kOutMouseLeft;
     engine.SetConfig(cfg);
 
     rotulus::GamepadState gp;
@@ -1020,7 +1064,7 @@ int main() {
     TestRightStickCursorAndInvertY();
     TestFreeCursorModeEdgeReachAndUiClicks();
     TestAutoUiDetectionSwitchesToFreeCursor();
-    TestR3OneShotAlignAndNoVHoldShake();
+    TestL3OneShotAlignR3CrouchAndNoVHoldShake();
     TestThirdPersonGameplayOrbitAndUiFreeCursor();
     TestThirdPersonOrbitMathAndStopNoSpin();
     TestAlignmentStateTransitionConnection();

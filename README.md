@@ -40,10 +40,11 @@ Everything is managed right inside Steam's built-in controller system:
 
 - **3rd-Person Right-Stick Camera (Gameplay):** On the game's OpenGL render thread (`wglSwapBuffers`), pushing **Right Stick** smoothly orbits *Exanima*'s camera around you like a standard 3rd-person camera (stopping crisply when released with zero spinning or drift), while your look cursor stays aimed forward in front of the camera. Hold **`RT`** + **Right Stick** to lead directional swings, or tune speed/inversion via `CameraYawSpeedDeg` and `InvertCameraX` in `rotulus.ini`. Only local camera yaw is touched — never networked co-op state (100% UEMM compatible), and an unrecognized *Exanima* binary hash disables the direct bridge safely.
 - **Unpinned Cursor + Auto-Menu Detection:** In **Main Menu, Character Creation, Pause Menu, Options, Inventory, Journal, and Dialogues**, Rotulus automatically switches to **Free-Cursor Mode** so the **Right Stick** moves freely across the entire screen (`[0..width-1, 0..height-1]`) to click buttons, drag sliders, and loot freely. Press **`LB + Back`** or **`F9`** anytime to manually toggle Free-Cursor mode in gameplay (for chest looting / dragging world objects).
-- **`R3` (Right Stick Click) — Recenter Camera:** Press **`R3`** anytime in gameplay to align the camera directly behind your character (zero hold, zero camera shake).
+- **`L3` (Left Stick Click) — Recenter Camera:** Press **`L3`** anytime in gameplay to align the camera directly behind your character (`V` fallback, zero hold, zero camera shake).
+- **`R3` (Right Stick Click) — Crouch:** Press **`R3`** to toggle Crouch (`X`).
 - **Zero-UI Instant Toggle:** Press **`F8`** (keyboard) or **`Back + Start`** together (controller) anytime in-game to pause/resume Rotulus immediately (rising beep = ON, falling beep = PAUSED).
-- **Menus & Character Sliders:** Move with **Right Stick** (no center snap-back!), and hold **`A` (Cross)** or **`RT`** to click buttons or drag sliders smoothly.
-- **Character Name Text Box:** Click the Name box with **`A`**, then type on your keyboard — or press **`Steam/Guide + X`** (in Steam Overlay / Big Picture) to open Steam's On-Screen Keyboard!
+- **Menus & Character Sliders:** Move with **Right Stick** (no center snap-back!), and hold **`RT` / `R2`** (`MOUSE_LEFT`) to click buttons or drag sliders smoothly.
+- **Character Name Text Box:** Click the Name box with **`RT`**, then type on your keyboard — or press **`Steam/Guide + X`** (in Steam Overlay / Big Picture) to open Steam's On-Screen Keyboard!
 - **Flight Sticks / HOTAS:** Connected flight sticks (e.g., Saitek X52, Thrustmaster HOTAS) are automatically ignored so they never fight your cursor or lag menus.
 - **200 ms Neutral Latch:** On Alt-Tab or controller plug-in, rest sticks/triggers for 0.2s to engage (prevents accidental swings).
 - **Optional Advanced Config:** `%APPDATA%\Rotulus\rotulus.ini` is auto-created on first launch and hot-reloads live in-game (`CameraYawSpeedDeg`, `InvertCameraX`, `DirectCameraTie`, `StartInFreeCursor`, `FreeCursorToggleKey`, `FreeCursorToggleButton`, plus all 20 Anvil-style bindings with `Hold`, `Pulse`, or `Toggle` modes).
@@ -56,19 +57,19 @@ Everything is managed right inside Steam's built-in controller system:
 | --- | --- | --- |
 | **Left Stick** | `W / A / S / D` (8-way + 6° hysteresis) | Hold |
 | **Right Stick** | 3rd-Person Camera Rotate + Forward Aim (`RT` + Stick = Swing Lead; `Free Cursor` auto in menus) | Direct |
-| **`R3` (Right Stick Click)** | **Recenter Camera** behind character | Align |
+| **`L3` (Left Stick Click)** | **Recenter Camera** behind character (`V` fallback) | Align / Pulse |
+| **`R3` (Right Stick Click)** | `X` (Crouch) | Toggle |
 | **`LB + Back` or `F9`** | **Toggle Manual Free-Cursor Mode** | Toggle |
-| **`A` / Cross** (`South`) | `MOUSE_LEFT` (Menu Click / Drag Sliders / Interact) | Hold |
-| **`RT` / `R2`** | `MOUSE_LEFT` (Swing / Attack) | Hold |
+| **`A` / Cross** (`South`) | `Q` (Use Power / Thaumaturgy) | Hold |
+| **`RT` / `R2`** | `MOUSE_LEFT` (Swing / Attack / Menu Click & Drag) | Hold |
 | **`LT` / `L2`** | `MOUSE_RIGHT` (Move / Ready) | Hold |
 | **`RB` / `R1`** | `SHIFT` (Sprint / Modifier) | Hold |
 | **`LB` / `L1`** | `ALT` (Thrust / Modifier) | Hold |
 | **`X` / Square** (`West`) | `TAB` (Toggle Combat) | Pulse |
 | **`Y` / Triangle** (`North`) | `I` (Inventory) | Pulse |
 | **`B` / Circle** (`East`) | `SPACE` | Hold |
-| **D-Pad Up / Down** | `Q` / `R` | Pulse |
+| **D-Pad Up / Down** | `F` (Flip Weapon) / `R` (Switch Weapon) | Pulse |
 | **D-Pad Left / Right** | `LEFT` / `RIGHT` | Hold |
-| **L3** | `C` | Pulse |
 | **Back / Select** | `J` | Pulse |
 | **Start / Menu** | `ESC` | Pulse |
 | **`F8` or `Back + Start`** | **Pause / Resume Rotulus** | Toggle |
