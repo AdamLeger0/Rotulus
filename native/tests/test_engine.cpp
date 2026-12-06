@@ -17,6 +17,7 @@ class MockInputSink : public rotulus::IInputSink {
 public:
     std::set<uint16_t> keys_down;
     std::set<uint16_t> mouse_down;
+    POINT cursor_pos{960, 540};
     int total_dx = 0;
     int total_dy = 0;
     int release_all_calls = 0;
@@ -34,6 +35,8 @@ public:
     void MoveCursorRelative(int dx, int dy) override {
         total_dx += dx;
         total_dy += dy;
+        cursor_pos.x += dx;
+        cursor_pos.y += dy;
     }
 
     void Flush() override {}
@@ -111,6 +114,7 @@ void TestRightStickCursorAndInvertY() {
     rotulus::RotulusEngine engine(sink);
     rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
     cfg.auto_connect_rest_ms = 0;
+    cfg.locked_camera_mode = false;  // Free cursor mode
     cfg.cursor_smoothing_ms = 0.0f;
     cfg.cursor_speed = 1000.0f;
     cfg.cursor_curve = 1.0f;
@@ -260,6 +264,90 @@ void TestFocusLossAndDisconnectReleaseAll() {
     assert(sink.keys_down.empty());
 }
 
+void TestLockedCameraAndR3FreelookToggle() {
+    MockInputSink sink;
+    int freelook_events = 0;
+    bool last_freelook = false;
+    rotulus::RotulusEngine engine(sink, nullptr, [&](bool fl) {
+        ++freelook_events;
+        last_freelook = fl;
+    });
+    rotulus::RotulusConfig cfg = rotulus::RotulusConfig::Defaults();
+    cfg.auto_connect_rest_ms = 0;
+    cfg.cursor_smoothing_ms = 0.0f;
+    cfg.cursor_curve = 1.0f;
+    cfg.right_deadzone_pct = 0.0f;
+    cfg.locked_forward_offset_px = 100;
+    cfg.locked_aim_radius_x = 200;
+    cfg.locked_aim_radius_y = 150;
+    cfg.locked_servo_gain = 1.0f;
+    cfg.locked_servo_max_step_px = 120;
+    engine.SetConfig(cfg);
+
+    const RECT rc{0, 0, 1920, 1080};  // center = (960, 540), forward = (960, 440)
+    rotulus::GamepadState gp;
+    gp.connected = true;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 100, 0.01f);  // latch
+
+    // 1. Right Stick right (rx=0.8) -> rotates camera RIGHT (VK=39) AND steers cursor right of center
+    gp.rx = 0.8f;
+    gp.ry = 0.0f;
+    for (int i = 0; i < 6; ++i) {
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 110 + i * 10, 0.01f);
+    }
+    assert(sink.keys_down.count(39) == 1 && sink.keys_down.count(37) == 0);
+    assert(sink.cursor_pos.x > 1080);
+
+    // 2. Right Stick left (rx=-0.8) -> rotates camera LEFT (VK=37) AND steers cursor left of center
+    gp.rx = -0.8f;
+    for (int i = 0; i < 8; ++i) {
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 200 + i * 10, 0.01f);
+    }
+    assert(sink.keys_down.count(37) == 1 && sink.keys_down.count(39) == 0);
+    assert(sink.cursor_pos.x < 840);
+
+    // 3. Release Right Stick -> stops camera rotation and re-centers cursor to (960, 440) with zero idle drift
+    gp.rx = 0.0f;
+    for (int i = 0; i < 8; ++i) {
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 300 + i * 10, 0.01f);
+    }
+    assert(sink.keys_down.count(37) == 0 && sink.keys_down.count(39) == 0);
+    assert(std::abs(sink.cursor_pos.x - 960) <= 2);
+    assert(std::abs(sink.cursor_pos.y - 440) <= 2);
+    const int settled_dx = sink.total_dx;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 400, 0.01f);
+    assert(sink.total_dx == settled_dx);
+
+    // 4. Press R3 -> enters FREELOOK, does NOT pulse 'V', stops rotating camera, moves cursor freely
+    gp.buttons = rotulus::kBtnRightThumb;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 410, 0.01f);
+    assert(engine.IsFreelook());
+    assert(last_freelook == true && freelook_events == 1);
+    assert(sink.keys_down.count('V') == 0);
+
+    gp.buttons = 0;
+    gp.rx = 1.0f;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 420, 0.05f);
+    assert(sink.keys_down.count(39) == 0);  // no camera rotation in freelook
+    assert(sink.cursor_pos.x > 1000);
+
+    // 5. Press R3 again -> locks back, pulses 'V' (and releases after 35ms), and re-centers look cursor!
+    gp.rx = 0.0f;
+    gp.buttons = rotulus::kBtnRightThumb;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 430, 0.01f);
+    assert(!engine.IsFreelook());
+    assert(last_freelook == false && freelook_events == 2);
+    assert(sink.keys_down.count('V') == 1);
+
+    gp.buttons = 0;
+    for (int i = 0; i < 8; ++i) {
+        engine.Tick(gp, true, false, rc, sink.cursor_pos, 440 + i * 10, 0.01f);
+    }
+    assert(sink.keys_down.count('V') == 0);
+    assert(std::abs(sink.cursor_pos.x - 960) <= 2);
+    assert(std::abs(sink.cursor_pos.y - 440) <= 2);
+}
+
 void TestIniConfigRoundTrip() {
     namespace fs = std::filesystem;
     const fs::path temp_ini = fs::temp_directory_path() / L"rotulus_test_config.ini";
@@ -269,6 +357,9 @@ void TestIniConfigRoundTrip() {
     cfg.backend = 2;
     cfg.cursor_speed = 1234.5f;
     cfg.invert_y = true;
+    cfg.locked_camera_mode = false;
+    cfg.camera_turn_threshold = 0.35f;
+    cfg.locked_forward_offset_px = 90;
     cfg.bindings[rotulus::kActSouth].output_code = 'F';
     cfg.bindings[rotulus::kActSouth].mode = rotulus::ActionMode::Toggle;
 
@@ -279,6 +370,9 @@ void TestIniConfigRoundTrip() {
     assert(loaded.backend == 2);
     assert(std::fabs(loaded.cursor_speed - 1234.5f) < 0.1f);
     assert(loaded.invert_y == true);
+    assert(loaded.locked_camera_mode == false);
+    assert(std::fabs(loaded.camera_turn_threshold - 0.35f) < 0.01f);
+    assert(loaded.locked_forward_offset_px == 90);
     assert(loaded.bindings[rotulus::kActSouth].output_code == 'F');
     assert(loaded.bindings[rotulus::kActSouth].mode == rotulus::ActionMode::Toggle);
 
@@ -347,6 +441,7 @@ int main() {
     TestHoldPulseToggleModes();
     TestSharedOutputOrLogic();
     TestHotasExclusionFilter();
+    TestLockedCameraAndR3FreelookToggle();
     TestZeroUITogglesAndChordSuppression();
     TestFocusLossAndDisconnectReleaseAll();
     TestIniConfigRoundTrip();

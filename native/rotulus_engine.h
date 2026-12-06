@@ -47,22 +47,40 @@ private:
 class RotulusEngine {
 public:
     using ToggleCallback = std::function<void(bool enabled)>;
+    using FreelookCallback = std::function<void(bool freelook)>;
 
-    explicit RotulusEngine(IInputSink& sink, ToggleCallback on_toggle = nullptr);
+    explicit RotulusEngine(
+        IInputSink& sink,
+        ToggleCallback on_toggle = nullptr,
+        FreelookCallback on_freelook = nullptr);
 
     void SetConfig(const RotulusConfig& cfg);
     const RotulusConfig& Config() const { return cfg_; }
 
     bool IsPaused() const { return paused_; }
     bool IsLatched() const { return latched_; }
+    bool IsFreelook() const { return freelook_; }
     void SetPaused(bool paused, bool notify = false);
 
     void Tick(
         const GamepadState& gp,
         bool is_focused,
         bool toggle_key_down,
+        const RECT& client_rect,
+        const POINT& cursor_pos,
         uint64_t now_ms,
         float dt_s);
+
+    void Tick(
+        const GamepadState& gp,
+        bool is_focused,
+        bool toggle_key_down,
+        uint64_t now_ms,
+        float dt_s) {
+        RECT empty_rc = {};
+        POINT empty_pt = {};
+        Tick(gp, is_focused, toggle_key_down, empty_rc, empty_pt, now_ms, dt_s);
+    }
 
 private:
     struct ActionRuntime {
@@ -75,13 +93,15 @@ private:
     void MarkDesiredOutput(uint16_t output_code, bool down);
     void CommitDesiredOutputs();
     void UpdateToggleState(const GamepadState& gp, bool is_focused, bool toggle_key_down, uint64_t now_ms);
+    void UpdateFreelookToggle(const GamepadState& gp);
     void UpdateLeftStickMovement(const GamepadState& gp);
-    void UpdateRightStickCursor(const GamepadState& gp, float dt_s);
+    void UpdateRightStickCursor(const GamepadState& gp, const RECT& client_rect, const POINT& cursor_pos, float dt_s);
     void UpdateActionBindings(const GamepadState& gp, uint64_t now_ms, float dt_s);
     void ResetRuntimeAndRelease();
 
     IInputSink& sink_;
     ToggleCallback on_toggle_;
+    FreelookCallback on_freelook_;
     RotulusConfig cfg_;
 
     bool paused_ = false;
@@ -106,6 +126,10 @@ private:
     float smooth_ry_ = 0.0f;
     float accum_x_ = 0.0f;
     float accum_y_ = 0.0f;
+    bool freelook_ = false;
+    bool prev_r3_ = false;
+    bool locked_cursor_needs_recenter_ = false;
+    float lock_center_pulse_ms_ = 0.0f;
 
     // Trigger hysteresis
     bool lt_pressed_ = false;

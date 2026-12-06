@@ -102,6 +102,17 @@ void PlayToggleFeedbackAsync(bool enabled, bool beep, bool rumble, rotulus::Cont
     }).detach();
 }
 
+void PlayFreelookFeedbackAsync(bool freelook, bool beep) {
+    if (!beep) return;
+    std::thread([freelook]() {
+        if (freelook) {
+            Beep(880, 30);
+        } else {
+            Beep(520, 35);
+        }
+    }).detach();
+}
+
 DWORD WINAPI WorkerLoop(LPVOID) {
     using namespace rotulus;
 
@@ -121,10 +132,16 @@ DWORD WINAPI WorkerLoop(LPVOID) {
     manager.Init(mod_dir, user_dir);
 
     Win32InputSink sink;
-    RotulusEngine engine(sink, [&](bool now_enabled) {
-        LogLine("INFO", now_enabled ? "Controller input ENABLED via toggle." : "Controller input PAUSED via toggle.");
-        PlayToggleFeedbackAsync(now_enabled, cfg.toggle_beep, cfg.toggle_rumble, &manager);
-    });
+    RotulusEngine engine(
+        sink,
+        [&](bool now_enabled) {
+            LogLine("INFO", now_enabled ? "Controller input ENABLED via toggle." : "Controller input PAUSED via toggle.");
+            PlayToggleFeedbackAsync(now_enabled, cfg.toggle_beep, cfg.toggle_rumble, &manager);
+        },
+        [&](bool freelook) {
+            LogLine("INFO", freelook ? "Camera mode: FREELOOK" : "Camera mode: LOCKED (centered)");
+            PlayFreelookFeedbackAsync(freelook, cfg.toggle_beep);
+        });
     engine.SetConfig(cfg);
 
     // High-resolution waitable timer when supported (Windows 10 1803+)
@@ -201,7 +218,7 @@ DWORD WINAPI WorkerLoop(LPVOID) {
         const bool toggle_key_down =
             focused && cfg.toggle_key_vk != 0 && ((GetAsyncKeyState(cfg.toggle_key_vk) & 0x8000) != 0);
 
-        engine.Tick(gp, focused, toggle_key_down, now_ms, dt_s);
+        engine.Tick(gp, focused, toggle_key_down, client_rect, cursor_pos, now_ms, dt_s);
 
         const int target_hz = (!focused || !connected || engine.IsPaused()) ? 20 : cfg.poll_hz;
         const long long wait_100ns = -static_cast<long long>(10'000'000LL / target_hz);

@@ -36,10 +36,12 @@ Everything is managed right inside Steam's built-in controller system:
 
 ---
 
-## Tips for Menus, Sliders, Name Box & In-Game Toggle
+## Tips for Camera, Menus, Sliders, Name Box & In-Game Toggle
 
+- **Centered Look + Camera Lock (Default):** Moving **Right Stick** both steers your look/aim cursor around your character AND rotates the camera (`Left`/`Right` arrows) so the camera stays centered behind where you look. Releasing Right Stick centers the look cursor forward cleanly.
+- **`R3` (Right Stick Click) — Freelook / Lock-Back:** Press **`R3`** anytime to unlock **Freelook / Free Cursor** (perfect for Main Menu, Inventory, looting, or glancing around without turning the camera). Press **`R3`** again to snap the camera back behind you (`V`) and re-lock centered look!
 - **Zero-UI Instant Toggle:** Press **`F8`** (keyboard) or **`Back + Start`** together (controller) anytime in-game to pause/resume Rotulus immediately (rising beep = ON, falling beep = PAUSED).
-- **Menus & Character Sliders:** Move the cursor with **Right Stick**. Hold **`A` (Cross)** or **`RT`** to click buttons or drag sliders smoothly.
+- **Menus & Character Sliders:** Click **`R3`** for free cursor if needed, move with **Right Stick**, and hold **`A` (Cross)** or **`RT`** to click buttons or drag sliders smoothly.
 - **Character Name Text Box:** Click the Name box with **`A`**, then type on your keyboard — or press **`Steam/Guide + X`** (in Steam Overlay / Big Picture) to open Steam's On-Screen Keyboard!
 - **Flight Sticks / HOTAS:** Connected flight sticks (e.g., Saitek X52, Thrustmaster HOTAS) are automatically ignored so they never fight your cursor or lag menus.
 - **200 ms Neutral Latch:** On Alt-Tab or controller plug-in, rest sticks/triggers for 0.2s to engage (prevents accidental swings).
@@ -52,7 +54,8 @@ Everything is managed right inside Steam's built-in controller system:
 | Control | Action | Mode |
 | --- | --- | --- |
 | **Left Stick** | `W / A / S / D` (8-way + 6° hysteresis) | Hold |
-| **Right Stick** | Smooth Cursor (`950 px/s`) | Direct |
+| **Right Stick** | Centered Look + Camera Rotation (`Free Cursor` when `R3` toggled) | Direct |
+| **`R3` (Right Stick Click)** | **Toggle Freelook / Lock Camera Back** (centers camera with `V` on lock) | Toggle |
 | **`A` / Cross** (`South`) | `MOUSE_LEFT` (Menu Click / Drag Sliders / Interact) | Hold |
 | **`RT` / `R2`** | `MOUSE_LEFT` (Swing / Attack) | Hold |
 | **`LT` / `L2`** | `MOUSE_RIGHT` (Move / Ready) | Hold |
@@ -63,7 +66,7 @@ Everything is managed right inside Steam's built-in controller system:
 | **`B` / Circle** (`East`) | `SPACE` | Hold |
 | **D-Pad Up / Down** | `Q` / `R` | Pulse |
 | **D-Pad Left / Right** | `LEFT` / `RIGHT` | Hold |
-| **L3 / R3** | `C` / `V` | Pulse |
+| **L3** | `C` | Pulse |
 | **Back / Select** | `J` | Pulse |
 | **Start / Menu** | `ESC` | Pulse |
 | **`F8` or `Back + Start`** | **Pause / Resume Rotulus** | Toggle |

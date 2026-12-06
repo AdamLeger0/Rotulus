@@ -140,6 +140,14 @@ struct RotulusConfig {
     bool invert_y = false;
     bool clamp_to_client = true;
     int client_margin_px = 2;
+    bool locked_camera_mode = true;
+    bool right_stick_freelook_toggle = true;
+    float camera_turn_threshold = 0.22f;
+    int locked_forward_offset_px = 110;
+    int locked_aim_radius_x = 220;
+    int locked_aim_radius_y = 160;
+    float locked_servo_gain = 0.45f;
+    int locked_servo_max_step_px = 28;
 
     // [Bindings] & [Modes]
     std::array<ActionBinding, kActionCount> bindings{};

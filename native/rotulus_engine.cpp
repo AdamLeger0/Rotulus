@@ -177,8 +177,11 @@ void Win32InputSink::ReleaseAll() {
 // ---------------------------------------------------------------------------
 // RotulusEngine
 // ---------------------------------------------------------------------------
-RotulusEngine::RotulusEngine(IInputSink& sink, ToggleCallback on_toggle)
-    : sink_(sink), on_toggle_(std::move(on_toggle)), cfg_(RotulusConfig::Defaults()) {
+RotulusEngine::RotulusEngine(IInputSink& sink, ToggleCallback on_toggle, FreelookCallback on_freelook)
+    : sink_(sink),
+      on_toggle_(std::move(on_toggle)),
+      on_freelook_(std::move(on_freelook)),
+      cfg_(RotulusConfig::Defaults()) {
     paused_ = !cfg_.enabled;
 }
 
@@ -232,6 +235,9 @@ void RotulusEngine::ResetRuntimeAndRelease() {
     smooth_ry_ = 0.0f;
     accum_x_ = 0.0f;
     accum_y_ = 0.0f;
+    prev_r3_ = false;
+    locked_cursor_needs_recenter_ = false;
+    lock_center_pulse_ms_ = 0.0f;
     lt_pressed_ = false;
     rt_pressed_ = false;
     desired_keys_.fill(false);
@@ -298,6 +304,29 @@ void RotulusEngine::UpdateToggleState(
     }
 }
 
+void RotulusEngine::UpdateFreelookToggle(const GamepadState& gp) {
+    if (!cfg_.locked_camera_mode || !cfg_.right_stick_freelook_toggle || !gp.connected) {
+        prev_r3_ = false;
+        return;
+    }
+    const bool r3_now = (gp.buttons & kBtnRightThumb) != 0;
+    if (r3_now && !prev_r3_) {
+        freelook_ = !freelook_;
+        smooth_rx_ = 0.0f;
+        smooth_ry_ = 0.0f;
+        accum_x_ = 0.0f;
+        accum_y_ = 0.0f;
+        if (!freelook_) {
+            locked_cursor_needs_recenter_ = true;
+            lock_center_pulse_ms_ = kPulseDurationMs;
+        }
+        if (on_freelook_) {
+            on_freelook_(freelook_);
+        }
+    }
+    prev_r3_ = r3_now;
+}
+
 void RotulusEngine::UpdateLeftStickMovement(const GamepadState& gp) {
     const float dz = cfg_.left_deadzone_pct / 100.0f;
     const float thresh = cfg_.move_threshold_pct / 100.0f;
@@ -333,7 +362,8 @@ void RotulusEngine::UpdateLeftStickMovement(const GamepadState& gp) {
     MarkDesiredOutput(cfg_.bindings[kActMoveRight].output_code, right);
 }
 
-void RotulusEngine::UpdateRightStickCursor(const GamepadState& gp, float dt_s) {
+void RotulusEngine::UpdateRightStickCursor(
+    const GamepadState& gp, const RECT& client_rect, const POINT& cursor_pos, float dt_s) {
     const float dz = cfg_.right_deadzone_pct / 100.0f;
     float cx = 0.0f, cy = 0.0f, mag = 0.0f;
     ConditionStick(gp.rx, gp.ry, dz, cx, cy, mag);
@@ -362,16 +392,75 @@ void RotulusEngine::UpdateRightStickCursor(const GamepadState& gp, float dt_s) {
         smooth_ry_ = target_y;
     }
 
-    accum_x_ += smooth_rx_ * cfg_.cursor_speed * dt_s;
-    accum_y_ += -smooth_ry_ * cfg_.cursor_speed * dt_s;  // Screen Y+ is down
+    const bool use_locked_look = cfg_.locked_camera_mode && !freelook_;
+    if (!use_locked_look) {
+        accum_x_ += smooth_rx_ * cfg_.cursor_speed * dt_s;
+        accum_y_ += -smooth_ry_ * cfg_.cursor_speed * dt_s;  // Screen Y+ is down
 
-    const int dx = static_cast<int>(accum_x_);
-    const int dy = static_cast<int>(accum_y_);
-    accum_x_ -= static_cast<float>(dx);
-    accum_y_ -= static_cast<float>(dy);
+        const int dx = static_cast<int>(accum_x_);
+        const int dy = static_cast<int>(accum_y_);
+        accum_x_ -= static_cast<float>(dx);
+        accum_y_ -= static_cast<float>(dy);
 
-    if (dx != 0 || dy != 0) {
-        sink_.MoveCursorRelative(dx, dy);
+        if (dx != 0 || dy != 0) {
+            sink_.MoveCursorRelative(dx, dy);
+        }
+        return;
+    }
+
+    // Locked-camera look mode: Right Stick rotates camera (Left/Right) AND aims cursor around character.
+    if (smooth_rx_ < -cfg_.camera_turn_threshold) {
+        MarkDesiredOutput(cfg_.bindings[kActDpadLeft].output_code, true);
+    } else if (smooth_rx_ > cfg_.camera_turn_threshold) {
+        MarkDesiredOutput(cfg_.bindings[kActDpadRight].output_code, true);
+    }
+
+    if (mag > 0.0f) {
+        locked_cursor_needs_recenter_ = true;
+    }
+    if (!locked_cursor_needs_recenter_ ||
+        client_rect.right <= client_rect.left ||
+        client_rect.bottom <= client_rect.top) {
+        return;
+    }
+
+    const long center_x = (client_rect.left + client_rect.right) / 2;
+    const long center_y = (client_rect.top + client_rect.bottom) / 2;
+    long goal_x = center_x + static_cast<long>(std::lround(smooth_rx_ * static_cast<float>(cfg_.locked_aim_radius_x)));
+    long goal_y = (center_y - cfg_.locked_forward_offset_px) -
+                  static_cast<long>(std::lround(smooth_ry_ * static_cast<float>(cfg_.locked_aim_radius_y)));
+
+    if (cfg_.clamp_to_client) {
+        const long min_x = std::min(client_rect.right - 1, client_rect.left + cfg_.client_margin_px);
+        const long max_x = std::max(min_x, client_rect.right - cfg_.client_margin_px);
+        const long min_y = std::min(client_rect.bottom - 1, client_rect.top + cfg_.client_margin_px);
+        const long max_y = std::max(min_y, client_rect.bottom - cfg_.client_margin_px);
+        goal_x = std::clamp(goal_x, min_x, max_x);
+        goal_y = std::clamp(goal_y, min_y, max_y);
+    }
+
+    const long err_x = goal_x - cursor_pos.x;
+    const long err_y = goal_y - cursor_pos.y;
+    if (std::abs(err_x) <= 2 && std::abs(err_y) <= 2) {
+        if (mag == 0.0f && std::fabs(smooth_rx_) < 0.01f && std::fabs(smooth_ry_) < 0.01f) {
+            locked_cursor_needs_recenter_ = false;
+        }
+        return;
+    }
+
+    int step_x = std::clamp(
+        static_cast<int>(std::lround(static_cast<float>(err_x) * cfg_.locked_servo_gain)),
+        -cfg_.locked_servo_max_step_px,
+        cfg_.locked_servo_max_step_px);
+    int step_y = std::clamp(
+        static_cast<int>(std::lround(static_cast<float>(err_y) * cfg_.locked_servo_gain)),
+        -cfg_.locked_servo_max_step_px,
+        cfg_.locked_servo_max_step_px);
+    if (step_x == 0 && std::abs(err_x) > 2) step_x = (err_x > 0) ? 1 : -1;
+    if (step_y == 0 && std::abs(err_y) > 2) step_y = (err_y > 0) ? 1 : -1;
+
+    if (step_x != 0 || step_y != 0) {
+        sink_.MoveCursorRelative(step_x, step_y);
     }
 }
 
@@ -419,11 +508,17 @@ void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms
     inputs[kActDpadLeft]      = (gp.buttons & kBtnDpadLeft) != 0;
     inputs[kActDpadRight]     = (gp.buttons & kBtnDpadRight) != 0;
     inputs[kActLeftStick]     = (gp.buttons & kBtnLeftThumb) != 0;
-    inputs[kActRightStick]    = (gp.buttons & kBtnRightThumb) != 0;
+    inputs[kActRightStick]    = (cfg_.locked_camera_mode && cfg_.right_stick_freelook_toggle)
+                                    ? false
+                                    : ((gp.buttons & kBtnRightThumb) != 0);
     inputs[kActBack]          = back_ready;
     inputs[kActStart]         = start_ready;
 
     const float dt_ms = dt_s * 1000.0f;
+    if (lock_center_pulse_ms_ > 0.0f) {
+        MarkDesiredOutput(cfg_.bindings[kActRightStick].output_code, true);
+        lock_center_pulse_ms_ = std::max(0.0f, lock_center_pulse_ms_ - dt_ms);
+    }
     for (size_t i = kActRightTrigger; i < kActionCount; ++i) {
         const ActionBinding& bind = cfg_.bindings[i];
         ActionRuntime& rt = actions_[i];
@@ -470,6 +565,8 @@ void RotulusEngine::Tick(
     const GamepadState& gp,
     bool is_focused,
     bool toggle_key_down,
+    const RECT& client_rect,
+    const POINT& cursor_pos,
     uint64_t now_ms,
     float dt_s) {
     UpdateToggleState(gp, is_focused, toggle_key_down, now_ms);
@@ -494,6 +591,9 @@ void RotulusEngine::Tick(
             }
             if ((now_ms - rest_since_ms_) >= static_cast<uint64_t>(cfg_.auto_connect_rest_ms)) {
                 latched_ = true;
+                if (cfg_.locked_camera_mode && !freelook_) {
+                    locked_cursor_needs_recenter_ = true;
+                }
             }
         } else {
             rest_since_ms_ = 0;
@@ -503,10 +603,11 @@ void RotulusEngine::Tick(
         }
     }
 
+    UpdateFreelookToggle(gp);
     desired_keys_.fill(false);
     desired_mouse_.fill(false);
     UpdateLeftStickMovement(gp);
-    UpdateRightStickCursor(gp, dt_s);
+    UpdateRightStickCursor(gp, client_rect, cursor_pos, dt_s);
     UpdateActionBindings(gp, now_ms, dt_s);
     CommitDesiredOutputs();
     sink_.Flush();

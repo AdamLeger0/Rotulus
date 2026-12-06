@@ -147,6 +147,12 @@ void ClampConfig(RotulusConfig& cfg) {
     cfg.cursor_curve = ClampVal(cfg.cursor_curve, 0.5f, 4.0f);
     cfg.cursor_smoothing_ms = ClampVal(cfg.cursor_smoothing_ms, 0.0f, 100.0f);
     cfg.client_margin_px = ClampVal(cfg.client_margin_px, 0, 100);
+    cfg.camera_turn_threshold = ClampVal(cfg.camera_turn_threshold, 0.05f, 0.90f);
+    cfg.locked_forward_offset_px = ClampVal(cfg.locked_forward_offset_px, -300, 300);
+    cfg.locked_aim_radius_x = ClampVal(cfg.locked_aim_radius_x, 40, 600);
+    cfg.locked_aim_radius_y = ClampVal(cfg.locked_aim_radius_y, 40, 600);
+    cfg.locked_servo_gain = ClampVal(cfg.locked_servo_gain, 0.10f, 1.0f);
+    cfg.locked_servo_max_step_px = ClampVal(cfg.locked_servo_max_step_px, 4, 120);
 }
 
 }  // namespace
@@ -299,6 +305,14 @@ bool LoadConfigFile(const std::wstring& path, RotulusConfig& out_cfg) {
             else if (ukey == "INVERTY") out_cfg.invert_y = ParseBool(val, out_cfg.invert_y);
             else if (ukey == "CLAMPTOCLIENT") out_cfg.clamp_to_client = ParseBool(val, out_cfg.clamp_to_client);
             else if (ukey == "CLIENTMARGINPX") out_cfg.client_margin_px = ParseInt(val, out_cfg.client_margin_px);
+            else if (ukey == "LOCKEDCAMERAMODE") out_cfg.locked_camera_mode = ParseBool(val, out_cfg.locked_camera_mode);
+            else if (ukey == "RIGHTSTICKFREELOOKTOGGLE") out_cfg.right_stick_freelook_toggle = ParseBool(val, out_cfg.right_stick_freelook_toggle);
+            else if (ukey == "CAMERATURNTHRESHOLD") out_cfg.camera_turn_threshold = ParseFloat(val, out_cfg.camera_turn_threshold);
+            else if (ukey == "LOCKEDFORWARDOFFSETPX") out_cfg.locked_forward_offset_px = ParseInt(val, out_cfg.locked_forward_offset_px);
+            else if (ukey == "LOCKEDAIMRADIUSX") out_cfg.locked_aim_radius_x = ParseInt(val, out_cfg.locked_aim_radius_x);
+            else if (ukey == "LOCKEDAIMRADIUSY") out_cfg.locked_aim_radius_y = ParseInt(val, out_cfg.locked_aim_radius_y);
+            else if (ukey == "LOCKEDSERVOGAIN") out_cfg.locked_servo_gain = ParseFloat(val, out_cfg.locked_servo_gain);
+            else if (ukey == "LOCKEDSERVOMAXSTEPPX") out_cfg.locked_servo_max_step_px = ParseInt(val, out_cfg.locked_servo_max_step_px);
         } else if (section == "BINDINGS") {
             for (size_t i = 0; i < kActionCount; ++i) {
                 if (ukey == ToUpper(kActionTable[i].ini_name)) {
@@ -364,7 +378,15 @@ bool SaveConfigFile(const std::wstring& path, const RotulusConfig& raw_cfg) {
             << "CursorSmoothingMs=" << cfg.cursor_smoothing_ms << "\n"
             << "InvertY=" << (cfg.invert_y ? 1 : 0) << "\n"
             << "ClampToClient=" << (cfg.clamp_to_client ? 1 : 0) << "\n"
-            << "ClientMarginPx=" << cfg.client_margin_px << "\n\n"
+            << "ClientMarginPx=" << cfg.client_margin_px << "\n"
+            << "LockedCameraMode=" << (cfg.locked_camera_mode ? 1 : 0) << "\n"
+            << "RightStickFreelookToggle=" << (cfg.right_stick_freelook_toggle ? 1 : 0) << "\n"
+            << "CameraTurnThreshold=" << cfg.camera_turn_threshold << "\n"
+            << "LockedForwardOffsetPx=" << cfg.locked_forward_offset_px << "\n"
+            << "LockedAimRadiusX=" << cfg.locked_aim_radius_x << "\n"
+            << "LockedAimRadiusY=" << cfg.locked_aim_radius_y << "\n"
+            << "LockedServoGain=" << cfg.locked_servo_gain << "\n"
+            << "LockedServoMaxStepPx=" << cfg.locked_servo_max_step_px << "\n\n"
             << "[Bindings]\n";
         for (size_t i = 0; i < kActionCount; ++i) {
             out << kActionTable[i].ini_name << "=" << FormatOutputCode(cfg.bindings[i].output_code) << "\n";
