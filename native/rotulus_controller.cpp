@@ -13,6 +13,7 @@
 #include "rotulus_backends.h"
 #include "rotulus_config.h"
 #include "rotulus_engine.h"
+#include "rotulus_exanima_bridge.h"
 #include "rotulus_types.h"
 
 namespace {
@@ -23,6 +24,8 @@ HANDLE g_stop_event = nullptr;
 HANDLE g_worker_thread = nullptr;
 std::mutex g_log_mutex;
 std::wstring g_log_path;
+SRWLOCK g_bridge_lock = SRWLOCK_INIT;
+rotulus::ExanimaGameBridge* g_active_bridge = nullptr;
 
 void LogLine(const char* level, const char* msg) {
     if (g_log_path.empty()) return;
@@ -131,17 +134,35 @@ DWORD WINAPI WorkerLoop(LPVOID) {
     ControllerManager manager;
     manager.Init(mod_dir, user_dir);
 
+    ExanimaGameBridge bridge;
+    std::string bridge_status;
+    const bool bridge_ok = bridge.Init(bridge_status);
+    LogLine(bridge_ok ? "INFO" : "WARN", bridge_status.c_str());
+    {
+        AcquireSRWLockExclusive(&g_bridge_lock);
+        g_active_bridge = &bridge;
+        ReleaseSRWLockExclusive(&g_bridge_lock);
+    }
+
     Win32InputSink sink;
+    RotulusEngine* engine_ptr = nullptr;
     RotulusEngine engine(
         sink,
         [&](bool now_enabled) {
             LogLine("INFO", now_enabled ? "Controller input ENABLED via toggle." : "Controller input PAUSED via toggle.");
             PlayToggleFeedbackAsync(now_enabled, cfg.toggle_beep, cfg.toggle_rumble, &manager);
         },
-        [&](bool freelook) {
-            LogLine("INFO", freelook ? "Camera mode: FREELOOK" : "Camera mode: LOCKED (centered)");
-            PlayFreelookFeedbackAsync(freelook, cfg.toggle_beep);
-        });
+        [&](bool free_cursor) {
+            const bool manual_free = engine_ptr ? engine_ptr->IsManualFreeCursorMode() : free_cursor;
+            LogLine(
+                "INFO",
+                manual_free
+                    ? "Manual cursor mode: FREE CURSOR"
+                    : "Manual cursor mode: DIRECT CAMERA TIE");
+            PlayFreelookFeedbackAsync(manual_free, cfg.toggle_beep);
+        },
+        &bridge);
+    engine_ptr = &engine;
     engine.SetConfig(cfg);
 
     // High-resolution waitable timer when supported (Windows 10 1803+)
@@ -157,6 +178,14 @@ DWORD WINAPI WorkerLoop(LPVOID) {
     QueryPerformanceCounter(&prev_qpc);
 
     bool prev_connected = false;
+    bool logged_render_live = false;
+    bool logged_write_live = false;
+    bool logged_bridge_fault = false;
+    bool has_logged_ctx = false;
+    bool prev_ui_open = false;
+    ExanimaUiReason prev_ui_reason = ExanimaUiReason::None;
+    uintptr_t prev_ui_vmt = 0;
+    bool prev_gameplay_valid = false;
     std::string prev_backend;
     std::string prev_steam_status;
 
@@ -217,8 +246,63 @@ DWORD WINAPI WorkerLoop(LPVOID) {
 
         const bool toggle_key_down =
             focused && cfg.toggle_key_vk != 0 && ((GetAsyncKeyState(cfg.toggle_key_vk) & 0x8000) != 0);
+        const bool free_cursor_key_down =
+            focused && cfg.free_cursor_toggle_vk != 0 && ((GetAsyncKeyState(cfg.free_cursor_toggle_vk) & 0x8000) != 0);
 
-        engine.Tick(gp, focused, toggle_key_down, client_rect, cursor_pos, now_ms, dt_s);
+        if (!logged_render_live && bridge.RenderFrameCount() > 0) {
+            logged_render_live = true;
+            LogLine("INFO", "wglSwapBuffers render-thread sync active for Exanima bridge.");
+        }
+        if (!logged_write_live && bridge.WriteCount() > 0) {
+            logged_write_live = true;
+            LogLine("INFO", "Exanima direct camera->character yaw lock active (writing TNavCameraControl target yaw).");
+        }
+        if (!logged_bridge_fault && bridge.HasFaulted()) {
+            logged_bridge_fault = true;
+            LogLine("WARN", "Direct Exanima bridge faulted under SEH guard and was safely disabled.");
+        }
+
+        if (bridge.IsAvailable() && bridge.RenderFrameCount() > 0) {
+            bool ui_open_now = false;
+            if (bridge.IsUiOrMenuOpen(ui_open_now)) {
+                const ExanimaUiReason ui_reason_now = bridge.LastUiReason();
+                const uintptr_t ui_vmt_now = bridge.LastUiVmtRva();
+                const bool gameplay_valid_now = bridge.IsGameplayValid();
+                if (!has_logged_ctx ||
+                    ui_open_now != prev_ui_open ||
+                    ui_reason_now != prev_ui_reason ||
+                    ui_vmt_now != prev_ui_vmt ||
+                    gameplay_valid_now != prev_gameplay_valid) {
+                    has_logged_ctx = true;
+                    prev_ui_open = ui_open_now;
+                    prev_ui_reason = ui_reason_now;
+                    prev_ui_vmt = ui_vmt_now;
+                    prev_gameplay_valid = gameplay_valid_now;
+                    char ctx_msg[192];
+                    if (ui_open_now) {
+                        std::snprintf(
+                            ctx_msg,
+                            sizeof(ctx_msg),
+                            "Exanima context: UI/MENU (reason=%s, vmt=0x%llx, free cursor active)",
+                            FormatUiReason(ui_reason_now),
+                            static_cast<unsigned long long>(ui_vmt_now));
+                    } else if (gameplay_valid_now) {
+                        std::snprintf(
+                            ctx_msg,
+                            sizeof(ctx_msg),
+                            "Exanima context: GAMEPLAY (direct camera lock enabled)");
+                    } else {
+                        std::snprintf(
+                            ctx_msg,
+                            sizeof(ctx_msg),
+                            "Exanima context: TRANSITION (player/cam pointers not yet valid)");
+                    }
+                    LogLine("INFO", ctx_msg);
+                }
+            }
+        }
+
+        engine.Tick(gp, focused, toggle_key_down, client_rect, cursor_pos, now_ms, dt_s, free_cursor_key_down);
 
         const int target_hz = (!focused || !connected || engine.IsPaused()) ? 20 : cfg.poll_hz;
         const long long wait_100ns = -static_cast<long long>(10'000'000LL / target_hz);
@@ -233,6 +317,11 @@ DWORD WINAPI WorkerLoop(LPVOID) {
         }
     }
 
+    {
+        AcquireSRWLockExclusive(&g_bridge_lock);
+        g_active_bridge = nullptr;
+        ReleaseSRWLockExclusive(&g_bridge_lock);
+    }
     sink.ReleaseAll();
     if (timer) {
         CloseHandle(timer);
@@ -243,6 +332,15 @@ DWORD WINAPI WorkerLoop(LPVOID) {
 }
 
 }  // namespace
+
+extern "C" void __stdcall RotulusOnFrame() {
+    AcquireSRWLockShared(&g_bridge_lock);
+    rotulus::ExanimaGameBridge* bridge = g_active_bridge;
+    if (bridge) {
+        bridge->OnRenderFrame();
+    }
+    ReleaseSRWLockShared(&g_bridge_lock);
+}
 
 extern "C" void __stdcall RotulusStart(HMODULE /*proxy_mod*/) {
     if (g_running.exchange(true)) {

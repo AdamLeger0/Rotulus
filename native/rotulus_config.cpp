@@ -147,6 +147,8 @@ void ClampConfig(RotulusConfig& cfg) {
     cfg.cursor_curve = ClampVal(cfg.cursor_curve, 0.5f, 4.0f);
     cfg.cursor_smoothing_ms = ClampVal(cfg.cursor_smoothing_ms, 0.0f, 100.0f);
     cfg.client_margin_px = ClampVal(cfg.client_margin_px, 0, 100);
+    cfg.direct_tie_deadzone_deg = ClampVal(cfg.direct_tie_deadzone_deg, 0.0f, 45.0f);
+    cfg.camera_yaw_speed_deg = ClampVal(cfg.camera_yaw_speed_deg, 30.0f, 540.0f);
     cfg.locked_camera_settle_ms = ClampVal(cfg.locked_camera_settle_ms, 0.0f, 1000.0f);
     cfg.camera_turn_threshold = ClampVal(cfg.camera_turn_threshold, 0.05f, 0.90f);
     cfg.locked_forward_offset_px = ClampVal(cfg.locked_forward_offset_px, -300, 300);
@@ -189,7 +191,7 @@ uint16_t ParseOutputCode(const std::string& text, uint16_t fallback) {
             return entry.code;
         }
     }
-    if (u.size() == 1 && ((u[0] >= 'A' && u[0] <= 'Z') || (u[0] >= '0' && u[0] <= '9'))) {
+    if (u.size() == 1 && (u[0] >= 'A' && u[0] <= 'Z')) {
         return static_cast<uint16_t>(u[0]);
     }
     if (u[0] == 'F' && u.size() >= 2 && u.size() <= 3) {
@@ -238,13 +240,111 @@ std::string FormatOutputCode(uint16_t code) {
         case kOutMouseX2: return "MOUSE_X2";
         default: break;
     }
-    if ((code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9')) {
+    if (code >= 'A' && code <= 'Z') {
         return std::string(1, static_cast<char>(code));
     }
     if (code >= 112 && code <= 135) {
         return "F" + std::to_string(code - 111);
     }
     return "VK:" + std::to_string(code);
+}
+
+namespace {
+
+struct ButtonMaskEntry {
+    const char* name;
+    uint32_t bit;
+};
+
+constexpr ButtonMaskEntry kButtonMaskEntries[] = {
+    {"LB", kBtnLB},
+    {"L1", kBtnLB},
+    {"RB", kBtnRB},
+    {"R1", kBtnRB},
+    {"BACK", kBtnBack},
+    {"SELECT", kBtnBack},
+    {"START", kBtnStart},
+    {"MENU", kBtnStart},
+    {"L3", kBtnLeftThumb},
+    {"LS", kBtnLeftThumb},
+    {"R3", kBtnRightThumb},
+    {"RS", kBtnRightThumb},
+    {"A", kBtnA},
+    {"B", kBtnB},
+    {"X", kBtnX},
+    {"Y", kBtnY},
+    {"DPAD_UP", kBtnDpadUp},
+    {"DPAD_DOWN", kBtnDpadDown},
+    {"DPAD_LEFT", kBtnDpadLeft},
+    {"DPAD_RIGHT", kBtnDpadRight},
+};
+
+}  // namespace
+
+uint32_t ParseButtonMask(const std::string& text, uint32_t fallback) {
+    std::string u = ToUpper(Trim(text));
+    if (u.empty()) {
+        return fallback;
+    }
+    if (u == "NONE" || u == "DISABLED" || u == "0") {
+        return kBtnNone;
+    }
+
+    uint32_t result = 0;
+    std::stringstream ss(u);
+    std::string token;
+    while (std::getline(ss, token, '+')) {
+        token = Trim(token);
+        if (token.empty()) continue;
+        bool matched = false;
+        for (const auto& entry : kButtonMaskEntries) {
+            if (token == entry.name) {
+                result |= entry.bit;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            return fallback;
+        }
+    }
+    return (result != 0) ? result : fallback;
+}
+
+std::string FormatButtonMask(uint32_t mask) {
+    if (mask == kBtnNone) {
+        return "NONE";
+    }
+    struct FormatEntry {
+        uint32_t bit;
+        const char* name;
+    };
+    static constexpr FormatEntry kOrder[] = {
+        {kBtnLB, "LB"},
+        {kBtnRB, "RB"},
+        {kBtnBack, "BACK"},
+        {kBtnStart, "START"},
+        {kBtnLeftThumb, "L3"},
+        {kBtnRightThumb, "R3"},
+        {kBtnA, "A"},
+        {kBtnB, "B"},
+        {kBtnX, "X"},
+        {kBtnY, "Y"},
+        {kBtnDpadUp, "DPAD_UP"},
+        {kBtnDpadDown, "DPAD_DOWN"},
+        {kBtnDpadLeft, "DPAD_LEFT"},
+        {kBtnDpadRight, "DPAD_RIGHT"},
+    };
+    std::string out;
+    for (const auto& entry : kOrder) {
+        if ((mask & entry.bit) != 0) {
+            if (!out.empty()) {
+                out += "+";
+            }
+            out += entry.name;
+        }
+    }
+    return out.empty() ? "NONE" : out;
 }
 
 bool LoadConfigFile(const std::wstring& path, RotulusConfig& out_cfg) {
@@ -307,6 +407,14 @@ bool LoadConfigFile(const std::wstring& path, RotulusConfig& out_cfg) {
             else if (ukey == "CLAMPTOCLIENT") out_cfg.clamp_to_client = ParseBool(val, out_cfg.clamp_to_client);
             else if (ukey == "CLIENTMARGINPX") out_cfg.client_margin_px = ParseInt(val, out_cfg.client_margin_px);
             else if (ukey == "LOCKEDCAMERAMODE") out_cfg.locked_camera_mode = ParseBool(val, out_cfg.locked_camera_mode);
+            else if (ukey == "STARTINFREECURSOR") out_cfg.start_in_free_cursor = ParseBool(val, out_cfg.start_in_free_cursor);
+            else if (ukey == "FREECURSORTOGGLEKEY") out_cfg.free_cursor_toggle_vk = ParseOutputCode(val, out_cfg.free_cursor_toggle_vk);
+            else if (ukey == "FREECURSORTOGGLEBUTTON") out_cfg.free_cursor_toggle_buttons = ParseButtonMask(val, out_cfg.free_cursor_toggle_buttons);
+            else if (ukey == "DIRECTCAMERATIE") out_cfg.direct_camera_tie = ParseBool(val, out_cfg.direct_camera_tie);
+            else if (ukey == "DIRECTCAMERATIECONTINUOUS") out_cfg.direct_camera_tie_continuous = ParseBool(val, out_cfg.direct_camera_tie_continuous);
+            else if (ukey == "DIRECTTIEDEADZONEDEG") out_cfg.direct_tie_deadzone_deg = ParseFloat(val, out_cfg.direct_tie_deadzone_deg);
+            else if (ukey == "CAMERAYAWSPEEDDEG") out_cfg.camera_yaw_speed_deg = ParseFloat(val, out_cfg.camera_yaw_speed_deg);
+            else if (ukey == "INVERTCAMERAX") out_cfg.invert_camera_x = ParseBool(val, out_cfg.invert_camera_x);
             else if (ukey == "RIGHTSTICKFREELOOKTOGGLE") out_cfg.right_stick_freelook_toggle = ParseBool(val, out_cfg.right_stick_freelook_toggle);
             else if (ukey == "LOCKEDCAMERAALIGNKEY") out_cfg.locked_camera_align_code = ParseOutputCode(val, out_cfg.locked_camera_align_code);
             else if (ukey == "LOCKEDCAMERASETTLEMS") out_cfg.locked_camera_settle_ms = ParseFloat(val, out_cfg.locked_camera_settle_ms);
@@ -383,6 +491,14 @@ bool SaveConfigFile(const std::wstring& path, const RotulusConfig& raw_cfg) {
             << "ClampToClient=" << (cfg.clamp_to_client ? 1 : 0) << "\n"
             << "ClientMarginPx=" << cfg.client_margin_px << "\n"
             << "LockedCameraMode=" << (cfg.locked_camera_mode ? 1 : 0) << "\n"
+            << "StartInFreeCursor=" << (cfg.start_in_free_cursor ? 1 : 0) << "\n"
+            << "FreeCursorToggleKey=" << FormatOutputCode(cfg.free_cursor_toggle_vk) << "\n"
+            << "FreeCursorToggleButton=" << FormatButtonMask(cfg.free_cursor_toggle_buttons) << "\n"
+            << "DirectCameraTie=" << (cfg.direct_camera_tie ? 1 : 0) << "\n"
+            << "DirectCameraTieContinuous=" << (cfg.direct_camera_tie_continuous ? 1 : 0) << "\n"
+            << "DirectTieDeadzoneDeg=" << cfg.direct_tie_deadzone_deg << "\n"
+            << "CameraYawSpeedDeg=" << cfg.camera_yaw_speed_deg << "\n"
+            << "InvertCameraX=" << (cfg.invert_camera_x ? 1 : 0) << "\n"
             << "RightStickFreelookToggle=" << (cfg.right_stick_freelook_toggle ? 1 : 0) << "\n"
             << "LockedCameraAlignKey=" << FormatOutputCode(cfg.locked_camera_align_code) << "\n"
             << "LockedCameraSettleMs=" << cfg.locked_camera_settle_ms << "\n"
