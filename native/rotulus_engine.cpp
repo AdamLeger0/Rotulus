@@ -281,8 +281,8 @@ void RotulusEngine::ResetRuntimeAndRelease() {
     prev_free_cursor_key_ = false;
     prev_free_cursor_combo_ = false;
     free_cursor_suppress_mask_ = 0;
-    prev_l3_ = false;
-    suppress_l3_key_fallback_ = false;
+    prev_align_btn_ = false;
+    suppress_align_key_fallback_ = false;
     has_alignment_state_ = false;
     last_camera_aligned_ = false;
     auto_ui_free_cursor_ = false;
@@ -387,10 +387,10 @@ void RotulusEngine::UpdateFreeCursorToggle(
 }
 
 void RotulusEngine::UpdateAlignmentBridge(const GamepadState& gp) {
-    const bool l3_now = gp.connected && ((gp.buttons & kBtnLeftThumb) != 0);
-    const bool l3_rising = l3_now && !prev_l3_;
-    prev_l3_ = l3_now;
-    suppress_l3_key_fallback_ = false;
+    const bool align_now = gp.connected && ((gp.buttons & kBtnRB) != 0);
+    const bool align_rising = align_now && !prev_align_btn_;
+    prev_align_btn_ = align_now;
+    suppress_align_key_fallback_ = false;
 
     if (!alignment_bridge_ || !alignment_bridge_->IsAvailable()) {
         auto_ui_free_cursor_ = false;
@@ -419,11 +419,11 @@ void RotulusEngine::UpdateAlignmentBridge(const GamepadState& gp) {
     }
 
     if (cfg_.direct_camera_tie && !IsFreeCursorMode()) {
-        if (l3_rising) {
+        if (align_rising) {
             alignment_bridge_->RequestOneShotCameraAlign();
         }
-        if (l3_now) {
-            suppress_l3_key_fallback_ = true;
+        if (align_now) {
+            suppress_align_key_fallback_ = true;
         }
     }
 }
@@ -614,7 +614,7 @@ void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms
     bool inputs[kActionCount] = {};
     inputs[kActRightTrigger]  = rt_pressed_;
     inputs[kActLeftTrigger]   = lt_pressed_;
-    inputs[kActRightShoulder] = (active_buttons & kBtnRB) != 0;
+    inputs[kActRightShoulder] = ((active_buttons & kBtnRB) != 0) && !suppress_align_key_fallback_;
     inputs[kActLeftShoulder]  = (active_buttons & kBtnLB) != 0;
     inputs[kActWest]          = (active_buttons & kBtnX) != 0;
     inputs[kActSouth]         = (active_buttons & kBtnA) != 0;
@@ -624,7 +624,7 @@ void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms
     inputs[kActDpadDown]      = (active_buttons & kBtnDpadDown) != 0;
     inputs[kActDpadLeft]      = (active_buttons & kBtnDpadLeft) != 0;
     inputs[kActDpadRight]     = (active_buttons & kBtnDpadRight) != 0;
-    inputs[kActLeftStick]     = ((active_buttons & kBtnLeftThumb) != 0) && !suppress_l3_key_fallback_;
+    inputs[kActLeftStick]     = (active_buttons & kBtnLeftThumb) != 0;
     inputs[kActRightStick]    = (active_buttons & kBtnRightThumb) != 0;
     inputs[kActBack]          = back_ready;
     inputs[kActStart]         = start_ready;

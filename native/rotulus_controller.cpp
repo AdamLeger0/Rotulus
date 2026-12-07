@@ -130,6 +130,22 @@ DWORD WINAPI WorkerLoop(LPVOID) {
     uint64_t next_cfg_check_ms = 0;
 
     LogLine("INFO", "Rotulus v2.0 native controller engine starting.");
+    {
+        char cfg_msg[256];
+        std::snprintf(
+            cfg_msg,
+            sizeof(cfg_msg),
+            "Config active (ConfigVersion=%d, RightShoulder=%s mode=%d, LeftStick=%s mode=%d, RightStick=%s mode=%d, Back=%s).",
+            cfg.config_version,
+            FormatOutputCode(cfg.bindings[kActRightShoulder].output_code).c_str(),
+            static_cast<int>(cfg.bindings[kActRightShoulder].mode),
+            FormatOutputCode(cfg.bindings[kActLeftStick].output_code).c_str(),
+            static_cast<int>(cfg.bindings[kActLeftStick].mode),
+            FormatOutputCode(cfg.bindings[kActRightStick].output_code).c_str(),
+            static_cast<int>(cfg.bindings[kActRightStick].mode),
+            FormatOutputCode(cfg.bindings[kActBack].output_code).c_str());
+        LogLine("INFO", cfg_msg);
+    }
 
     ControllerManager manager;
     manager.Init(mod_dir, user_dir);

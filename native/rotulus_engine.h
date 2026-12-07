@@ -182,8 +182,8 @@ private:
     float gameplay_aim_settle_ms_left_ = 0.0f;
     bool manual_free_cursor_ = false;
     bool auto_ui_free_cursor_ = false;
-    bool prev_l3_ = false;
-    bool suppress_l3_key_fallback_ = false;
+    bool prev_align_btn_ = false;
+    bool suppress_align_key_fallback_ = false;
     bool has_alignment_state_ = false;
     bool last_camera_aligned_ = false;
 

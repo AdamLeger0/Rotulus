@@ -349,6 +349,7 @@ std::string FormatButtonMask(uint32_t mask) {
 
 bool LoadConfigFile(const std::wstring& path, RotulusConfig& out_cfg) {
     out_cfg = RotulusConfig::Defaults();
+    out_cfg.config_version = 1;
     std::ifstream in(path);
     if (!in.is_open()) {
         return false;
@@ -382,7 +383,8 @@ bool LoadConfigFile(const std::wstring& path, RotulusConfig& out_cfg) {
         const std::string ukey = ToUpper(key);
 
         if (section == "GENERAL") {
-            if (ukey == "ENABLED") out_cfg.enabled = ParseBool(val, out_cfg.enabled);
+            if (ukey == "CONFIGVERSION") out_cfg.config_version = ParseInt(val, out_cfg.config_version);
+            else if (ukey == "ENABLED") out_cfg.enabled = ParseBool(val, out_cfg.enabled);
             else if (ukey == "BACKEND") out_cfg.backend = ParseInt(val, out_cfg.backend);
             else if (ukey == "CONTROLLERINDEX") out_cfg.controller_index = ParseInt(val, out_cfg.controller_index);
             else if (ukey == "POLLHZ") out_cfg.poll_hz = ParseInt(val, out_cfg.poll_hz);
@@ -466,6 +468,7 @@ bool SaveConfigFile(const std::wstring& path, const RotulusConfig& raw_cfg) {
         out << "; Rotulus Controller Configuration (Exanima Singleplayer & UEMM Co-op)\n"
             << "; Press F8 or Back+Start in-game anytime to pause/resume controller input.\n\n"
             << "[General]\n"
+            << "ConfigVersion=" << kCurrentConfigVersion << "\n"
             << "Enabled=" << (cfg.enabled ? 1 : 0) << "\n"
             << "Backend=" << cfg.backend << "\n"
             << "ControllerIndex=" << cfg.controller_index << "\n"
@@ -524,7 +527,36 @@ bool SaveConfigFile(const std::wstring& path, const RotulusConfig& raw_cfg) {
 
 bool EnsureDefaultConfigFile(const std::wstring& path, RotulusConfig& out_cfg) {
     if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        return LoadConfigFile(path, out_cfg);
+        RotulusConfig loaded;
+        if (!LoadConfigFile(path, loaded)) {
+            return false;
+        }
+        if (loaded.config_version >= kCurrentConfigVersion) {
+            out_cfg = loaded;
+            return true;
+        }
+
+        // One-time migration from older INI -> current defaults while preserving user tuning.
+        const std::wstring backup_path =
+            path + L".v" + std::to_wstring(loaded.config_version) + L".bak";
+        CopyFileW(path.c_str(), backup_path.c_str(), TRUE);
+
+        RotulusConfig migrated = RotulusConfig::Defaults();
+        migrated.config_version = kCurrentConfigVersion;
+        migrated.backend = loaded.backend;
+        migrated.controller_index = loaded.controller_index;
+        migrated.poll_hz = loaded.poll_hz;
+        migrated.toggle_beep = loaded.toggle_beep;
+        migrated.toggle_rumble = loaded.toggle_rumble;
+        migrated.invert_y = loaded.invert_y;
+        migrated.invert_camera_x = loaded.invert_camera_x;
+        migrated.camera_yaw_speed_deg = loaded.camera_yaw_speed_deg;
+        migrated.cursor_speed = loaded.cursor_speed;
+        migrated.left_deadzone_pct = loaded.left_deadzone_pct;
+        migrated.right_deadzone_pct = loaded.right_deadzone_pct;
+
+        out_cfg = migrated;
+        return SaveConfigFile(path, out_cfg);
     }
     out_cfg = RotulusConfig::Defaults();
     return SaveConfigFile(path, out_cfg);

@@ -78,7 +78,7 @@ inline constexpr std::array<ActionMeta, kActionCount> kActionTable = {{
     {kActMoveRight,     "MoveRight",     'D',            ActionMode::Hold},
     {kActRightTrigger,  "RightTrigger",  kOutMouseLeft,  ActionMode::Hold},
     {kActLeftTrigger,   "LeftTrigger",   kOutMouseRight, ActionMode::Hold},
-    {kActRightShoulder, "RightShoulder", 160,            ActionMode::Hold},   // LSHIFT
+    {kActRightShoulder, "RightShoulder", 'V',            ActionMode::Pulse},  // Recenter Camera
     {kActLeftShoulder,  "LeftShoulder",  164,            ActionMode::Hold},   // LALT
     {kActWest,          "West",          9,              ActionMode::Pulse},  // TAB
     {kActSouth,         "South",         'Q',            ActionMode::Hold},   // A / Cross -> Use Power
@@ -88,9 +88,9 @@ inline constexpr std::array<ActionMeta, kActionCount> kActionTable = {{
     {kActDpadDown,      "DpadDown",      'R',            ActionMode::Pulse},  // Switch Weapon
     {kActDpadLeft,      "DpadLeft",      37,             ActionMode::Hold},   // LEFT
     {kActDpadRight,     "DpadRight",     39,             ActionMode::Hold},   // RIGHT
-    {kActLeftStick,     "LeftStick",     'V',            ActionMode::Pulse},  // Recenter Camera
+    {kActLeftStick,     "LeftStick",     160,            ActionMode::Hold},   // LSHIFT (Sprint / Modifier)
     {kActRightStick,    "RightStick",    'X',            ActionMode::Toggle}, // Crouch (toggle)
-    {kActBack,          "Back",          'J',            ActionMode::Pulse},
+    {kActBack,          "Back",          'K',            ActionMode::Pulse},  // Skill Tree
     {kActStart,         "Start",         27,             ActionMode::Pulse},  // ESC
 }};
 
@@ -112,8 +112,11 @@ struct GamepadState {
     char backend_label[64] = "none";
 };
 
+inline constexpr int kCurrentConfigVersion = 3;
+
 struct RotulusConfig {
     // [General]
+    int config_version = kCurrentConfigVersion;
     bool enabled = true;
     int backend = 0;            // 0=Auto (XInput/Steam -> SDL2 -> WinMM), 1=XInput, 2=SDL2, 3=WinMM
     int controller_index = 0;   // 0..3

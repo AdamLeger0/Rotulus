@@ -280,17 +280,17 @@ void TestFreeCursorModeEdgeReachAndUiClicks() {
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 490, 0.02f);
     assert(sink.keys_down.count('Q') == 0);
 
-    // Toggle manual Free-Cursor via LB+Back -> must NOT leak LALT (164) or J ('J')
+    // Toggle manual Free-Cursor via LB+Back -> must NOT leak LALT (164) or K ('K')
     gp.buttons = rotulus::kBtnLB | rotulus::kBtnBack;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 510, 0.02f);
     assert(engine.IsManualFreeCursorMode());
     assert(engine.IsFreeCursorMode());
     assert(toggle_events == 1 && last_free == true);
-    assert(sink.keys_down.count(164) == 0 && sink.keys_down.count('J') == 0);
+    assert(sink.keys_down.count(164) == 0 && sink.keys_down.count('K') == 0);
 
     gp.buttons = 0;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 530, 0.02f);
-    assert(sink.keys_down.count(164) == 0 && sink.keys_down.count('J') == 0);
+    assert(sink.keys_down.count(164) == 0 && sink.keys_down.count('K') == 0);
 
     // Toggle back off via F9 key
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 550, 0.02f, true);
@@ -340,7 +340,7 @@ void TestAutoUiDetectionSwitchesToFreeCursor() {
     assert(bridge.last_tie_enabled == true);
 }
 
-void TestL3OneShotAlignR3CrouchAndNoVHoldShake() {
+void TestRBOneShotAlignL3ShiftR3CrouchAndNoVHoldShake() {
     MockInputSink sink;
     MockAlignmentBridge bridge;
     bridge.ui_open = false;
@@ -376,6 +376,15 @@ void TestL3OneShotAlignR3CrouchAndNoVHoldShake() {
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 250, 0.02f);
     assert(std::fabs(bridge.last_orbit_stick_x) < 1e-4f);
 
+    // L3 holds LSHIFT (160) cleanly WITHOUT calling RequestOneShotCameraAlign()
+    gp.buttons = rotulus::kBtnLeftThumb;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 255, 0.01f);
+    assert(sink.keys_down.count(160) == 1);
+    assert(bridge.oneshot_align_calls == 0);
+    gp.buttons = 0;
+    engine.Tick(gp, true, false, rc, sink.cursor_pos, 258, 0.01f);
+    assert(sink.keys_down.count(160) == 0);
+
     // R3 toggles Crouch ('X') WITHOUT calling RequestOneShotCameraAlign()
     gp.buttons = rotulus::kBtnRightThumb;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 260, 0.01f);
@@ -390,8 +399,8 @@ void TestL3OneShotAlignR3CrouchAndNoVHoldShake() {
     gp.buttons = 0;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 275, 0.01f);
 
-    // L3 press with available direct bridge invokes RequestOneShotCameraAlign() without 'V' warp
-    gp.buttons = rotulus::kBtnLeftThumb;
+    // RB press with available direct bridge invokes RequestOneShotCameraAlign() without 'V' warp
+    gp.buttons = rotulus::kBtnRB;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 280, 0.01f);
     assert(bridge.oneshot_align_calls == 1);
     assert(sink.keys_down.count('V') == 0);
@@ -399,10 +408,10 @@ void TestL3OneShotAlignR3CrouchAndNoVHoldShake() {
     gp.buttons = 0;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 290, 0.02f);
 
-    // When bridge is unavailable (fallback mode), L3 emits one-shot 35ms 'V' pulse and releases cleanly
+    // When bridge is unavailable (fallback mode), RB emits one-shot 35ms 'V' pulse and releases cleanly
     bridge.available = false;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 310, 0.01f);
-    gp.buttons = rotulus::kBtnLeftThumb;
+    gp.buttons = rotulus::kBtnRB;
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 320, 0.01f);
     assert(sink.keys_down.count('V') == 1);
     engine.Tick(gp, true, false, rc, sink.cursor_pos, 370, 0.05f);
@@ -861,7 +870,7 @@ void TestZeroUITogglesAndChordSuppression() {
     assert(!last_enabled);
     assert(sink.mouse_down.empty());
 
-    // Release F8, then press Back+Start chord -> resumes without firing J or ESC!
+    // Release F8, then press Back+Start chord -> resumes without firing K or ESC!
     gp.right_trigger = 0.0f;
     engine.Tick(gp, true, false, 130, 0.01f);
     gp.buttons = rotulus::kBtnBack | rotulus::kBtnStart;
@@ -869,9 +878,9 @@ void TestZeroUITogglesAndChordSuppression() {
     assert(!engine.IsPaused());
     assert(last_enabled);
     assert(toggle_events == 2);
-    assert(sink.keys_down.count('J') == 0 && sink.keys_down.count(27) == 0);
+    assert(sink.keys_down.count('K') == 0 && sink.keys_down.count(27) == 0);
 
-    // Release chord, tap Back briefly (40ms) -> fires 'J' pulse cleanly!
+    // Release chord, tap Back briefly (40ms) -> fires 'K' (Skill Tree) pulse cleanly!
     gp.buttons = 0;
     engine.Tick(gp, true, false, 150, 0.01f);
     engine.Tick(gp, true, false, 360, 0.01f);  // re-latch after resume
@@ -879,9 +888,9 @@ void TestZeroUITogglesAndChordSuppression() {
     engine.Tick(gp, true, false, 370, 0.01f);
     gp.buttons = 0;
     engine.Tick(gp, true, false, 400, 0.01f);
-    assert(sink.keys_down.count('J') == 1);
+    assert(sink.keys_down.count('K') == 1);
     engine.Tick(gp, true, false, 450, 0.05f);
-    assert(sink.keys_down.count('J') == 0);
+    assert(sink.keys_down.count('K') == 0);
 }
 
 void TestFocusLossAndDisconnectReleaseAll() {
@@ -1014,6 +1023,96 @@ void TestIniConfigRoundTrip() {
     fs::remove(temp_ini);
 }
 
+void TestLegacyV1IniAutoMigration() {
+    namespace fs = std::filesystem;
+    const fs::path temp_ini = fs::temp_directory_path() / L"rotulus_test_v1_migrate.ini";
+    const fs::path backup_ini = temp_ini.wstring() + L".v1.bak";
+    fs::remove(temp_ini);
+    fs::remove(backup_ini);
+
+    {
+        std::ofstream out(temp_ini, std::ios::trunc);
+        out << "[General]\nPollHz=240\n\n"
+            << "[Cursor]\nClientMarginPx=8\nCursorSpeed=1350\n\n"
+            << "[Bindings]\nSouth=E\nDpadUp=Q\nLeftStick=C\nRightStick=V\n\n"
+            << "[Modes]\nRightStick=1\n";
+    }
+
+    rotulus::RotulusConfig cfg;
+    assert(rotulus::EnsureDefaultConfigFile(temp_ini.wstring(), cfg));
+    assert(fs::exists(backup_ini));
+    assert(cfg.config_version == rotulus::kCurrentConfigVersion);
+    assert(cfg.poll_hz == 240);
+    assert(std::fabs(cfg.cursor_speed - 1350.0f) < 0.1f);
+    assert(cfg.client_margin_px == 0);
+    assert(cfg.bindings[rotulus::kActSouth].output_code == 'Q');
+    assert(cfg.bindings[rotulus::kActRightShoulder].output_code == 'V');
+    assert(cfg.bindings[rotulus::kActRightShoulder].mode == rotulus::ActionMode::Pulse);
+    assert(cfg.bindings[rotulus::kActDpadUp].output_code == 'F');
+    assert(cfg.bindings[rotulus::kActDpadDown].output_code == 'R');
+    assert(cfg.bindings[rotulus::kActLeftStick].output_code == 160);
+    assert(cfg.bindings[rotulus::kActLeftStick].mode == rotulus::ActionMode::Hold);
+    assert(cfg.bindings[rotulus::kActRightStick].output_code == 'X');
+    assert(cfg.bindings[rotulus::kActRightStick].mode == rotulus::ActionMode::Toggle);
+    assert(cfg.bindings[rotulus::kActBack].output_code == 'K');
+    assert(cfg.bindings[rotulus::kActBack].mode == rotulus::ActionMode::Pulse);
+
+    // Feed migrated config into engine and verify R3 toggles Crouch ('X') on click and release
+    MockInputSink sink;
+    rotulus::RotulusEngine engine(sink);
+    cfg.auto_connect_rest_ms = 0;
+    engine.SetConfig(cfg);
+    rotulus::GamepadState gp;
+    gp.connected = true;
+    engine.Tick(gp, true, false, 100, 0.01f);
+
+    gp.buttons = rotulus::kBtnRightThumb;
+    engine.Tick(gp, true, false, 110, 0.01f);
+    assert(sink.keys_down.count('X') == 1);
+    gp.buttons = 0;
+    engine.Tick(gp, true, false, 120, 0.01f);
+    assert(sink.keys_down.count('X') == 1);  // Remains held after releasing R3!
+    gp.buttons = rotulus::kBtnRightThumb;
+    engine.Tick(gp, true, false, 130, 0.01f);
+    assert(sink.keys_down.count('X') == 0);  // Second R3 click stands back up!
+
+    // Custom v3 edit must NOT be overwritten on subsequent launches
+    {
+        std::ofstream out(temp_ini, std::ios::app);
+        out << "\n[Bindings]\nRightStick=C\n";
+    }
+    rotulus::RotulusConfig custom_v3;
+    assert(rotulus::EnsureDefaultConfigFile(temp_ini.wstring(), custom_v3));
+    assert(custom_v3.config_version == rotulus::kCurrentConfigVersion);
+    assert(custom_v3.bindings[rotulus::kActRightStick].output_code == 'C');
+
+    // v2 -> v3 migration creates .v2.bak and preserves CameraYawSpeedDeg
+    const fs::path v2_ini = fs::temp_directory_path() / L"rotulus_test_v2_migrate.ini";
+    const fs::path v2_backup = v2_ini.wstring() + L".v2.bak";
+    fs::remove(v2_ini);
+    fs::remove(v2_backup);
+    {
+        std::ofstream out(v2_ini, std::ios::trunc);
+        out << "[General]\nConfigVersion=2\nPollHz=144\n\n"
+            << "[Cursor]\nCameraYawSpeedDeg=225\n\n"
+            << "[Bindings]\nRightShoulder=SHIFT\nLeftStick=V\nBack=J\n";
+    }
+    rotulus::RotulusConfig migrated_v2;
+    assert(rotulus::EnsureDefaultConfigFile(v2_ini.wstring(), migrated_v2));
+    assert(fs::exists(v2_backup));
+    assert(migrated_v2.config_version == rotulus::kCurrentConfigVersion);
+    assert(migrated_v2.poll_hz == 144);
+    assert(std::fabs(migrated_v2.camera_yaw_speed_deg - 225.0f) < 0.1f);
+    assert(migrated_v2.bindings[rotulus::kActRightShoulder].output_code == 'V');
+    assert(migrated_v2.bindings[rotulus::kActLeftStick].output_code == 160);
+    assert(migrated_v2.bindings[rotulus::kActBack].output_code == 'K');
+
+    fs::remove(v2_ini);
+    fs::remove(v2_backup);
+    fs::remove(temp_ini);
+    fs::remove(backup_ini);
+}
+
 void TestSharedOutputOrLogic() {
     MockInputSink sink;
     rotulus::RotulusEngine engine(sink);
@@ -1064,7 +1163,7 @@ int main() {
     TestRightStickCursorAndInvertY();
     TestFreeCursorModeEdgeReachAndUiClicks();
     TestAutoUiDetectionSwitchesToFreeCursor();
-    TestL3OneShotAlignR3CrouchAndNoVHoldShake();
+    TestRBOneShotAlignL3ShiftR3CrouchAndNoVHoldShake();
     TestThirdPersonGameplayOrbitAndUiFreeCursor();
     TestThirdPersonOrbitMathAndStopNoSpin();
     TestAlignmentStateTransitionConnection();
@@ -1077,6 +1176,7 @@ int main() {
     TestZeroUITogglesAndChordSuppression();
     TestFocusLossAndDisconnectReleaseAll();
     TestIniConfigRoundTrip();
+    TestLegacyV1IniAutoMigration();
     std::printf("ALL_ROTULUS_NATIVE_TESTS_PASSED\n");
     return 0;
 }
