@@ -55,6 +55,21 @@ void ConditionStick(float x, float y, float deadzone, float& out_x, float& out_y
 
 }  // namespace
 
+POINT ClampPointToClientRect(const RECT& client_rect, int margin_px, POINT pt) {
+    if (client_rect.right <= client_rect.left || client_rect.bottom <= client_rect.top) {
+        return pt;
+    }
+    const int margin = std::max(0, margin_px);
+    const long min_x = std::min(client_rect.right - 1, client_rect.left + margin);
+    const long max_x = std::max(min_x, (client_rect.right - 1) - margin);
+    const long min_y = std::min(client_rect.bottom - 1, client_rect.top + margin);
+    const long max_y = std::max(min_y, (client_rect.bottom - 1) - margin);
+    return {
+        std::clamp(pt.x, min_x, max_x),
+        std::clamp(pt.y, min_y, max_y),
+    };
+}
+
 // ---------------------------------------------------------------------------
 // Win32InputSink
 // ---------------------------------------------------------------------------
@@ -131,17 +146,14 @@ void Win32InputSink::MoveCursorRelative(int dx, int dy) {
     if (dx == 0 && dy == 0) return;
 
     if (clamp_enabled_ && client_rect_.right > client_rect_.left && client_rect_.bottom > client_rect_.top) {
-        const long min_x = std::min(client_rect_.right - 1, client_rect_.left + margin_px_);
-        const long max_x = std::max(min_x, client_rect_.right - margin_px_);
-        const long min_y = std::min(client_rect_.bottom - 1, client_rect_.top + margin_px_);
-        const long max_y = std::max(min_y, client_rect_.bottom - margin_px_);
-
-        const long next_x = std::clamp(cursor_pos_.x + static_cast<long>(dx), min_x, max_x);
-        const long next_y = std::clamp(cursor_pos_.y + static_cast<long>(dy), min_y, max_y);
-        dx = static_cast<int>(next_x - cursor_pos_.x);
-        dy = static_cast<int>(next_y - cursor_pos_.y);
-        cursor_pos_.x = next_x;
-        cursor_pos_.y = next_y;
+        const POINT raw_next = {
+            cursor_pos_.x + static_cast<long>(dx),
+            cursor_pos_.y + static_cast<long>(dy),
+        };
+        const POINT clamped = ClampPointToClientRect(client_rect_, margin_px_, raw_next);
+        dx = static_cast<int>(clamped.x - cursor_pos_.x);
+        dy = static_cast<int>(clamped.y - cursor_pos_.y);
+        cursor_pos_ = clamped;
         if (dx == 0 && dy == 0) return;
     }
 
@@ -177,16 +189,26 @@ void Win32InputSink::ReleaseAll() {
 // ---------------------------------------------------------------------------
 // RotulusEngine
 // ---------------------------------------------------------------------------
-RotulusEngine::RotulusEngine(IInputSink& sink, ToggleCallback on_toggle, FreelookCallback on_freelook)
+RotulusEngine::RotulusEngine(
+    IInputSink& sink,
+    ToggleCallback on_toggle,
+    FreeCursorCallback on_free_cursor,
+    ICameraAlignmentBridge* alignment_bridge)
     : sink_(sink),
       on_toggle_(std::move(on_toggle)),
-      on_freelook_(std::move(on_freelook)),
+      on_free_cursor_(std::move(on_free_cursor)),
+      alignment_bridge_(alignment_bridge),
       cfg_(RotulusConfig::Defaults()) {
     paused_ = !cfg_.enabled;
+    manual_free_cursor_ = cfg_.start_in_free_cursor;
 }
 
 void RotulusEngine::SetConfig(const RotulusConfig& cfg) {
+    const bool start_free_changed = (cfg.start_in_free_cursor != cfg_.start_in_free_cursor);
     cfg_ = cfg;
+    if (start_free_changed) {
+        manual_free_cursor_ = cfg_.start_in_free_cursor;
+    }
     if (!cfg_.enabled && !paused_) {
         paused_ = true;
         ResetRuntimeAndRelease();
@@ -207,6 +229,26 @@ void RotulusEngine::SetPaused(bool paused, bool notify) {
     if (notify && on_toggle_) {
         on_toggle_(!paused_);
     }
+}
+
+void RotulusEngine::SetFreeCursorMode(bool enabled, bool notify) {
+    if (manual_free_cursor_ == enabled) return;
+    manual_free_cursor_ = enabled;
+    smooth_rx_ = 0.0f;
+    smooth_ry_ = 0.0f;
+    accum_x_ = 0.0f;
+    accum_y_ = 0.0f;
+    gameplay_aim_settle_ms_left_ = 0.0f;
+    if (notify && on_free_cursor_) {
+        on_free_cursor_(IsFreeCursorMode());
+    }
+}
+
+void RotulusEngine::SetAlignmentBridge(ICameraAlignmentBridge* bridge) {
+    alignment_bridge_ = bridge;
+    has_alignment_state_ = false;
+    last_camera_aligned_ = false;
+    auto_ui_free_cursor_ = false;
 }
 
 void RotulusEngine::MarkDesiredOutput(uint16_t output_code, bool down) {
@@ -235,10 +277,15 @@ void RotulusEngine::ResetRuntimeAndRelease() {
     smooth_ry_ = 0.0f;
     accum_x_ = 0.0f;
     accum_y_ = 0.0f;
-    prev_r3_ = false;
-    locked_cursor_needs_recenter_ = false;
-    locked_align_hold_ms_ = 0.0f;
-    locked_recenter_ms_left_ = 0.0f;
+    gameplay_aim_settle_ms_left_ = 0.0f;
+    prev_free_cursor_key_ = false;
+    prev_free_cursor_combo_ = false;
+    free_cursor_suppress_mask_ = 0;
+    prev_align_btn_ = false;
+    suppress_align_key_fallback_ = false;
+    has_alignment_state_ = false;
+    last_camera_aligned_ = false;
+    auto_ui_free_cursor_ = false;
     lt_pressed_ = false;
     rt_pressed_ = false;
     desired_keys_.fill(false);
@@ -305,34 +352,80 @@ void RotulusEngine::UpdateToggleState(
     }
 }
 
-void RotulusEngine::UpdateFreelookToggle(const GamepadState& gp) {
-    if (!cfg_.locked_camera_mode || !cfg_.right_stick_freelook_toggle || !gp.connected) {
-        prev_r3_ = false;
+void RotulusEngine::UpdateFreeCursorToggle(
+    const GamepadState& gp, bool is_focused, bool free_cursor_key_down) {
+    const bool key_edge = is_focused && free_cursor_key_down && !prev_free_cursor_key_;
+    prev_free_cursor_key_ = is_focused && free_cursor_key_down;
+
+    const uint32_t combo_mask = cfg_.free_cursor_toggle_buttons;
+    const bool combo_now =
+        gp.connected && (combo_mask != 0u) && ((gp.buttons & combo_mask) == combo_mask);
+    const bool combo_edge = combo_now && !prev_free_cursor_combo_;
+    prev_free_cursor_combo_ = combo_now;
+
+    if (!gp.connected) {
+        free_cursor_suppress_mask_ = 0;
+    } else {
+        free_cursor_suppress_mask_ &= gp.buttons;
+    }
+
+    if (combo_edge) {
+        free_cursor_suppress_mask_ |= combo_mask;
+        if ((combo_mask & kBtnBack) != 0u) {
+            back_pending_tap_ = false;
+            suppress_back_until_up_ = true;
+        }
+        if ((combo_mask & kBtnStart) != 0u) {
+            start_pending_tap_ = false;
+            suppress_start_until_up_ = true;
+        }
+    }
+
+    if (key_edge || combo_edge) {
+        SetFreeCursorMode(!manual_free_cursor_, true);
+    }
+}
+
+void RotulusEngine::UpdateAlignmentBridge(const GamepadState& gp) {
+    const bool align_now = gp.connected && ((gp.buttons & kBtnRB) != 0);
+    const bool align_rising = align_now && !prev_align_btn_;
+    prev_align_btn_ = align_now;
+    suppress_align_key_fallback_ = false;
+
+    if (!alignment_bridge_ || !alignment_bridge_->IsAvailable()) {
+        auto_ui_free_cursor_ = false;
+        has_alignment_state_ = false;
+        last_camera_aligned_ = false;
         return;
     }
-    const bool r3_now = (gp.buttons & kBtnRightThumb) != 0;
-    if (r3_now && !prev_r3_) {
-        freelook_ = !freelook_;
-        smooth_rx_ = 0.0f;
-        smooth_ry_ = 0.0f;
-        accum_x_ = 0.0f;
-        accum_y_ = 0.0f;
-        if (freelook_) {
-            locked_cursor_needs_recenter_ = false;
-            locked_align_hold_ms_ = 0.0f;
-            locked_recenter_ms_left_ = 0.0f;
-        } else {
-            locked_cursor_needs_recenter_ = true;
-            locked_align_hold_ms_ = (cfg_.locked_camera_align_code == kOutNone)
-                                        ? 0.0f
-                                        : std::max(cfg_.locked_camera_settle_ms, 260.0f);
-            locked_recenter_ms_left_ = std::max(cfg_.locked_camera_settle_ms + 120.0f, 380.0f);
-        }
-        if (on_freelook_) {
-            on_freelook_(freelook_);
+
+    bool ui_open = false;
+    if (alignment_bridge_->IsUiOrMenuOpen(ui_open)) {
+        auto_ui_free_cursor_ = ui_open;
+    } else {
+        auto_ui_free_cursor_ = false;
+    }
+
+    bool aligned = false;
+    if (alignment_bridge_->ReadCameraAligned(aligned)) {
+        if (!has_alignment_state_ || aligned != last_camera_aligned_) {
+            has_alignment_state_ = true;
+            last_camera_aligned_ = aligned;
+            CharacterFacingState facing;
+            if (alignment_bridge_->ReadCharacterFacing(facing)) {
+                alignment_bridge_->SyncFacingToCameraAlignment(aligned, facing);
+            }
         }
     }
-    prev_r3_ = r3_now;
+
+    if (cfg_.direct_camera_tie && !IsFreeCursorMode()) {
+        if (align_rising) {
+            alignment_bridge_->RequestOneShotCameraAlign();
+        }
+        if (align_now) {
+            suppress_align_key_fallback_ = true;
+        }
+    }
 }
 
 void RotulusEngine::UpdateLeftStickMovement(const GamepadState& gp) {
@@ -400,127 +493,102 @@ void RotulusEngine::UpdateRightStickCursor(
         smooth_ry_ = target_y;
     }
 
-    const bool use_locked_look = cfg_.locked_camera_mode && !freelook_;
-    if (!use_locked_look) {
+    const bool bridge_available = (alignment_bridge_ && alignment_bridge_->IsAvailable());
+    const bool use_direct_3p_camera =
+        cfg_.direct_camera_tie &&
+        !IsFreeCursorMode() &&
+        bridge_available &&
+        (cfg_.locked_camera_align_code != kOutMouseMiddle);
+
+    if (use_direct_3p_camera) {
+        alignment_bridge_->SetCameraOrbitInput(
+            smooth_rx_, cfg_.camera_yaw_speed_deg, cfg_.invert_camera_x);
+
+        const float dt_ms = dt_s * 1000.0f;
+        if (mag > 0.0f || rt_pressed_) {
+            gameplay_aim_settle_ms_left_ = 160.0f;
+        } else if (gameplay_aim_settle_ms_left_ > 0.0f) {
+            gameplay_aim_settle_ms_left_ = std::max(0.0f, gameplay_aim_settle_ms_left_ - dt_ms);
+        }
+
+        if (gameplay_aim_settle_ms_left_ > 0.0f &&
+            client_rect.right > client_rect.left &&
+            client_rect.bottom > client_rect.top) {
+            const long center_x = (client_rect.left + client_rect.right) / 2;
+            const long center_y = (client_rect.top + client_rect.bottom) / 2;
+            const long swing_lead_x = rt_pressed_ ? static_cast<long>(std::lround(smooth_rx_ * 160.0f)) : 0;
+            const long aim_y_offset = static_cast<long>(std::lround(smooth_ry_ * 120.0f));
+            const POINT raw_goal{
+                center_x + swing_lead_x,
+                (center_y - cfg_.locked_forward_offset_px) - aim_y_offset,
+            };
+            const POINT goal = ClampPointToClientRect(client_rect, cfg_.client_margin_px, raw_goal);
+            const long err_x = goal.x - cursor_pos.x;
+            const long err_y = goal.y - cursor_pos.y;
+            if (std::abs(err_x) <= 2 && std::abs(err_y) <= 2) {
+                if (mag == 0.0f && !rt_pressed_) {
+                    gameplay_aim_settle_ms_left_ = 0.0f;
+                }
+                return;
+            }
+
+            int step_x = std::clamp(
+                static_cast<int>(std::lround(static_cast<float>(err_x) * cfg_.locked_servo_gain)),
+                -cfg_.locked_servo_max_step_px,
+                cfg_.locked_servo_max_step_px);
+            int step_y = std::clamp(
+                static_cast<int>(std::lround(static_cast<float>(err_y) * cfg_.locked_servo_gain)),
+                -cfg_.locked_servo_max_step_px,
+                cfg_.locked_servo_max_step_px);
+            if (step_x == 0 && std::abs(err_x) > 2) step_x = (err_x > 0) ? 1 : -1;
+            if (step_y == 0 && std::abs(err_y) > 2) step_y = (err_y > 0) ? 1 : -1;
+            if (step_x != 0 || step_y != 0) {
+                sink_.MoveCursorRelative(step_x, step_y);
+            }
+        }
+        return;
+    }
+
+    if (bridge_available) {
+        alignment_bridge_->SetCameraOrbitInput(
+            0.0f, cfg_.camera_yaw_speed_deg, cfg_.invert_camera_x);
+    }
+    gameplay_aim_settle_ms_left_ = 0.0f;
+
+    const bool use_mmb_orbit =
+        cfg_.locked_camera_mode &&
+        !IsFreeCursorMode() &&
+        (cfg_.locked_camera_align_code == kOutMouseMiddle) &&
+        (std::fabs(smooth_rx_) > cfg_.camera_turn_threshold);
+
+    if (use_mmb_orbit) {
+        MarkDesiredOutput(kOutMouseMiddle, true);
         accum_x_ += smooth_rx_ * cfg_.cursor_speed * dt_s;
-        accum_y_ += -smooth_ry_ * cfg_.cursor_speed * dt_s;  // Screen Y+ is down
-
         const int dx = static_cast<int>(accum_x_);
-        const int dy = static_cast<int>(accum_y_);
         accum_x_ -= static_cast<float>(dx);
-        accum_y_ -= static_cast<float>(dy);
-
-        if (dx != 0 || dy != 0) {
-            sink_.MoveCursorRelative(dx, dy);
+        if (dx != 0) {
+            sink_.MoveCursorRelative(dx, 0);
         }
         return;
     }
 
-    // Locked-camera look mode: turns Exanima's camera AND steers the character look cursor simultaneously.
-    const float dt_ms = dt_s * 1000.0f;
-    const bool left_moving = (prev_sector_ >= 0);
+    accum_x_ += smooth_rx_ * cfg_.cursor_speed * dt_s;
+    accum_y_ += -smooth_ry_ * cfg_.cursor_speed * dt_s;  // Screen Y+ is down
 
-    if (cfg_.locked_camera_align_code == kOutMouseMiddle) {
-        // Optional MMB Orbit mode: holding Right Stick horizontally drags Middle Mouse Button to orbit camera.
-        if (std::fabs(smooth_rx_) > cfg_.camera_turn_threshold) {
-            MarkDesiredOutput(kOutMouseMiddle, true);
-            accum_x_ += smooth_rx_ * cfg_.cursor_speed * dt_s;
-            const int dx = static_cast<int>(accum_x_);
-            accum_x_ -= static_cast<float>(dx);
-            if (dx != 0) {
-                sink_.MoveCursorRelative(dx, 0);
-            }
-            locked_cursor_needs_recenter_ = true;
-            locked_recenter_ms_left_ = std::max(cfg_.locked_camera_settle_ms + 120.0f, 380.0f);
-            return;
-        }
-        accum_x_ = 0.0f;
-        if (locked_align_hold_ms_ > 0.0f) {
-            MarkDesiredOutput(cfg_.bindings[kActRightStick].output_code, true);
-            locked_align_hold_ms_ = std::max(0.0f, locked_align_hold_ms_ - dt_ms);
-        }
-        if (!left_moving) {
-            locked_recenter_ms_left_ = std::max(0.0f, locked_recenter_ms_left_ - dt_ms);
-            if (locked_recenter_ms_left_ <= 0.0f && locked_align_hold_ms_ <= 0.0f) {
-                locked_cursor_needs_recenter_ = false;
-            }
-        }
-    } else {
-        // Default synchronized Align mode: hold Exanima's Align Camera key (default 'V') while steering/moving,
-        // plus a brief settle tail so the camera finishes swinging behind the character after release or lock-back.
-        if (mag > 0.0f || left_moving) {
-            locked_cursor_needs_recenter_ = true;
-            locked_recenter_ms_left_ = std::max(cfg_.locked_camera_settle_ms + 120.0f, 380.0f);
-            locked_align_hold_ms_ = (cfg_.locked_camera_align_code == kOutNone)
-                                        ? 0.0f
-                                        : cfg_.locked_camera_settle_ms;
-            MarkDesiredOutput(cfg_.locked_camera_align_code, true);
-        } else {
-            if (locked_align_hold_ms_ > 0.0f) {
-                MarkDesiredOutput(cfg_.locked_camera_align_code, true);
-                locked_align_hold_ms_ = std::max(0.0f, locked_align_hold_ms_ - dt_ms);
-            }
-            locked_recenter_ms_left_ = std::max(0.0f, locked_recenter_ms_left_ - dt_ms);
-            if (locked_recenter_ms_left_ <= 0.0f && locked_align_hold_ms_ <= 0.0f) {
-                locked_cursor_needs_recenter_ = false;
-            }
-        }
-    }
+    const int dx = static_cast<int>(accum_x_);
+    const int dy = static_cast<int>(accum_y_);
+    accum_x_ -= static_cast<float>(dx);
+    accum_y_ -= static_cast<float>(dy);
 
-    if (!locked_cursor_needs_recenter_ ||
-        client_rect.right <= client_rect.left ||
-        client_rect.bottom <= client_rect.top) {
-        return;
-    }
-
-    const long center_x = (client_rect.left + client_rect.right) / 2;
-    const long center_y = (client_rect.top + client_rect.bottom) / 2;
-    long goal_x = center_x + static_cast<long>(std::lround(smooth_rx_ * static_cast<float>(cfg_.locked_aim_radius_x)));
-    long goal_y = (center_y - cfg_.locked_forward_offset_px) -
-                  static_cast<long>(std::lround(smooth_ry_ * static_cast<float>(cfg_.locked_aim_radius_y)));
-
-    if (cfg_.clamp_to_client) {
-        const long min_x = std::min(client_rect.right - 1, client_rect.left + cfg_.client_margin_px);
-        const long max_x = std::max(min_x, client_rect.right - cfg_.client_margin_px);
-        const long min_y = std::min(client_rect.bottom - 1, client_rect.top + cfg_.client_margin_px);
-        const long max_y = std::max(min_y, client_rect.bottom - cfg_.client_margin_px);
-        goal_x = std::clamp(goal_x, min_x, max_x);
-        goal_y = std::clamp(goal_y, min_y, max_y);
-    }
-
-    const long err_x = goal_x - cursor_pos.x;
-    const long err_y = goal_y - cursor_pos.y;
-    if (std::abs(err_x) <= 2 && std::abs(err_y) <= 2) {
-        if (mag == 0.0f && !left_moving && std::fabs(smooth_rx_) < 0.01f && std::fabs(smooth_ry_) < 0.01f) {
-            locked_cursor_needs_recenter_ = false;
-        }
-        return;
-    }
-
-    int step_x = std::clamp(
-        static_cast<int>(std::lround(static_cast<float>(err_x) * cfg_.locked_servo_gain)),
-        -cfg_.locked_servo_max_step_px,
-        cfg_.locked_servo_max_step_px);
-    int step_y = std::clamp(
-        static_cast<int>(std::lround(static_cast<float>(err_y) * cfg_.locked_servo_gain)),
-        -cfg_.locked_servo_max_step_px,
-        cfg_.locked_servo_max_step_px);
-    if (step_x == 0 && std::abs(err_x) > 2) step_x = (err_x > 0) ? 1 : -1;
-    if (step_y == 0 && std::abs(err_y) > 2) step_y = (err_y > 0) ? 1 : -1;
-
-    if (step_x != 0 || step_y != 0) {
-        sink_.MoveCursorRelative(step_x, step_y);
+    if (dx != 0 || dy != 0) {
+        sink_.MoveCursorRelative(dx, dy);
     }
 }
 
 void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms, float dt_s) {
-    const float trig_on = cfg_.trigger_threshold_pct / 100.0f;
-    const float trig_off = cfg_.trigger_release_pct / 100.0f;
-    lt_pressed_ = lt_pressed_ ? (gp.left_trigger > trig_off) : (gp.left_trigger >= trig_on);
-    rt_pressed_ = rt_pressed_ ? (gp.right_trigger > trig_off) : (gp.right_trigger >= trig_on);
-
-    const bool back_raw = (gp.buttons & kBtnBack) != 0;
-    const bool start_raw = (gp.buttons & kBtnStart) != 0;
+    const uint32_t active_buttons = gp.buttons & ~free_cursor_suppress_mask_;
+    const bool back_raw = (active_buttons & kBtnBack) != 0;
+    const bool start_raw = (active_buttons & kBtnStart) != 0;
     bool back_ready = false;
     bool start_ready = false;
     if (!cfg_.toggle_chord_back_start) {
@@ -546,20 +614,18 @@ void RotulusEngine::UpdateActionBindings(const GamepadState& gp, uint64_t now_ms
     bool inputs[kActionCount] = {};
     inputs[kActRightTrigger]  = rt_pressed_;
     inputs[kActLeftTrigger]   = lt_pressed_;
-    inputs[kActRightShoulder] = (gp.buttons & kBtnRB) != 0;
-    inputs[kActLeftShoulder]  = (gp.buttons & kBtnLB) != 0;
-    inputs[kActWest]          = (gp.buttons & kBtnX) != 0;
-    inputs[kActSouth]         = (gp.buttons & kBtnA) != 0;
-    inputs[kActNorth]         = (gp.buttons & kBtnY) != 0;
-    inputs[kActEast]          = (gp.buttons & kBtnB) != 0;
-    inputs[kActDpadUp]        = (gp.buttons & kBtnDpadUp) != 0;
-    inputs[kActDpadDown]      = (gp.buttons & kBtnDpadDown) != 0;
-    inputs[kActDpadLeft]      = (gp.buttons & kBtnDpadLeft) != 0;
-    inputs[kActDpadRight]     = (gp.buttons & kBtnDpadRight) != 0;
-    inputs[kActLeftStick]     = (gp.buttons & kBtnLeftThumb) != 0;
-    inputs[kActRightStick]    = (cfg_.locked_camera_mode && cfg_.right_stick_freelook_toggle)
-                                    ? false
-                                    : ((gp.buttons & kBtnRightThumb) != 0);
+    inputs[kActRightShoulder] = ((active_buttons & kBtnRB) != 0) && !suppress_align_key_fallback_;
+    inputs[kActLeftShoulder]  = (active_buttons & kBtnLB) != 0;
+    inputs[kActWest]          = (active_buttons & kBtnX) != 0;
+    inputs[kActSouth]         = (active_buttons & kBtnA) != 0;
+    inputs[kActNorth]         = (active_buttons & kBtnY) != 0;
+    inputs[kActEast]          = (active_buttons & kBtnB) != 0;
+    inputs[kActDpadUp]        = (active_buttons & kBtnDpadUp) != 0;
+    inputs[kActDpadDown]      = (active_buttons & kBtnDpadDown) != 0;
+    inputs[kActDpadLeft]      = (active_buttons & kBtnDpadLeft) != 0;
+    inputs[kActDpadRight]     = (active_buttons & kBtnDpadRight) != 0;
+    inputs[kActLeftStick]     = (active_buttons & kBtnLeftThumb) != 0;
+    inputs[kActRightStick]    = (active_buttons & kBtnRightThumb) != 0;
     inputs[kActBack]          = back_ready;
     inputs[kActStart]         = start_ready;
 
@@ -613,10 +679,22 @@ void RotulusEngine::Tick(
     const RECT& client_rect,
     const POINT& cursor_pos,
     uint64_t now_ms,
-    float dt_s) {
+    float dt_s,
+    bool free_cursor_key_down) {
     UpdateToggleState(gp, is_focused, toggle_key_down, now_ms);
 
     if (paused_ || !is_focused || !gp.connected) {
+        if (alignment_bridge_ && alignment_bridge_->IsAvailable()) {
+            alignment_bridge_->SetCameraOrbitInput(
+                0.0f, cfg_.camera_yaw_speed_deg, cfg_.invert_camera_x);
+            alignment_bridge_->SetRuntimeTieState(
+                cfg_.direct_camera_tie,
+                cfg_.direct_camera_tie_continuous,
+                true,
+                IsFreeCursorMode(),
+                false,
+                cfg_.direct_tie_deadzone_deg);
+        }
         ResetRuntimeAndRelease();
         return;
     }
@@ -645,12 +723,31 @@ void RotulusEngine::Tick(
         }
     }
 
-    UpdateFreelookToggle(gp);
+    UpdateFreeCursorToggle(gp, is_focused, free_cursor_key_down);
+    UpdateAlignmentBridge(gp);
     desired_keys_.fill(false);
     desired_mouse_.fill(false);
+
+    const float trig_on = cfg_.trigger_threshold_pct / 100.0f;
+    const float trig_off = cfg_.trigger_release_pct / 100.0f;
+    lt_pressed_ = lt_pressed_ ? (gp.left_trigger > trig_off) : (gp.left_trigger >= trig_on);
+    rt_pressed_ = rt_pressed_ ? (gp.right_trigger > trig_off) : (gp.right_trigger >= trig_on);
+
     UpdateLeftStickMovement(gp);
     UpdateRightStickCursor(gp, client_rect, cursor_pos, dt_s);
     UpdateActionBindings(gp, now_ms, dt_s);
+    if (alignment_bridge_ && alignment_bridge_->IsAvailable()) {
+        const bool manual_orbit_held =
+            ((gp.buttons & (kBtnDpadLeft | kBtnDpadRight)) != 0) ||
+            desired_mouse_[kOutMouseMiddle - kOutMouseLeft];
+        alignment_bridge_->SetRuntimeTieState(
+            cfg_.direct_camera_tie,
+            cfg_.direct_camera_tie_continuous,
+            paused_,
+            IsFreeCursorMode(),
+            manual_orbit_held,
+            cfg_.direct_tie_deadzone_deg);
+    }
     CommitDesiredOutputs();
     sink_.Flush();
 }

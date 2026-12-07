@@ -60,10 +60,15 @@ def generate(out_dir: Path, system_opengl: Path | None = None) -> int:
     exports = parse_pe_exports(system_opengl)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    wgl_swap_idx = next((idx for idx, (_ord, name) in enumerate(exports) if name == "wglSwapBuffers"), None)
+    if wgl_swap_idx is None:
+        raise RuntimeError(f"Could not find wglSwapBuffers export in {system_opengl}")
+
     # 1. C++ header include with export names
     inc_lines = [
         "// Auto-generated from System32\\opengl32.dll. Do not edit manually.",
         f"static constexpr size_t kOpenGLExportCount = {len(exports)};",
+        f"static constexpr size_t kWglSwapBuffersIndex = {wgl_swap_idx};",
         "static constexpr const char* kOpenGLExportNames[kOpenGLExportCount] = {",
     ]
     for _ord_num, name in exports:
@@ -78,7 +83,10 @@ def generate(out_dir: Path, system_opengl: Path | None = None) -> int:
         "EXPORTS",
     ]
     for idx, (ord_num, name) in enumerate(exports):
-        def_lines.append(f"    {name}=rotulus_gl_stub_{idx} @{ord_num}")
+        if name == "wglSwapBuffers":
+            def_lines.append(f"    {name}=rotulus_wglSwapBuffers @{ord_num}")
+        else:
+            def_lines.append(f"    {name}=rotulus_gl_stub_{idx} @{ord_num}")
     def_lines.append(f"    RotulusProxyInfo @{max_ord + 1}")
     (out_dir / "opengl32.def").write_text("\n".join(def_lines) + "\n", encoding="utf-8")
 

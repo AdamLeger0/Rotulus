@@ -78,19 +78,19 @@ inline constexpr std::array<ActionMeta, kActionCount> kActionTable = {{
     {kActMoveRight,     "MoveRight",     'D',            ActionMode::Hold},
     {kActRightTrigger,  "RightTrigger",  kOutMouseLeft,  ActionMode::Hold},
     {kActLeftTrigger,   "LeftTrigger",   kOutMouseRight, ActionMode::Hold},
-    {kActRightShoulder, "RightShoulder", 160,            ActionMode::Hold},   // LSHIFT
+    {kActRightShoulder, "RightShoulder", 'V',            ActionMode::Pulse},  // Recenter Camera
     {kActLeftShoulder,  "LeftShoulder",  164,            ActionMode::Hold},   // LALT
     {kActWest,          "West",          9,              ActionMode::Pulse},  // TAB
-    {kActSouth,         "South",         kOutMouseLeft,  ActionMode::Hold},   // A / Cross -> Left Click / Drag
+    {kActSouth,         "South",         'Q',            ActionMode::Hold},   // A / Cross -> Use Power
     {kActNorth,         "North",         'I',            ActionMode::Pulse},
     {kActEast,          "East",          32,             ActionMode::Hold},   // SPACE
-    {kActDpadUp,        "DpadUp",        'Q',            ActionMode::Pulse},
-    {kActDpadDown,      "DpadDown",      'R',            ActionMode::Pulse},
+    {kActDpadUp,        "DpadUp",        'F',            ActionMode::Pulse},  // Flip Weapon
+    {kActDpadDown,      "DpadDown",      'R',            ActionMode::Pulse},  // Switch Weapon
     {kActDpadLeft,      "DpadLeft",      37,             ActionMode::Hold},   // LEFT
     {kActDpadRight,     "DpadRight",     39,             ActionMode::Hold},   // RIGHT
-    {kActLeftStick,     "LeftStick",     'C',            ActionMode::Pulse},
-    {kActRightStick,    "RightStick",    'V',            ActionMode::Pulse},
-    {kActBack,          "Back",          'J',            ActionMode::Pulse},
+    {kActLeftStick,     "LeftStick",     160,            ActionMode::Hold},   // LSHIFT (Sprint / Modifier)
+    {kActRightStick,    "RightStick",    'X',            ActionMode::Toggle}, // Crouch (toggle)
+    {kActBack,          "Back",          'K',            ActionMode::Pulse},  // Skill Tree
     {kActStart,         "Start",         27,             ActionMode::Pulse},  // ESC
 }};
 
@@ -112,8 +112,11 @@ struct GamepadState {
     char backend_label[64] = "none";
 };
 
+inline constexpr int kCurrentConfigVersion = 3;
+
 struct RotulusConfig {
     // [General]
+    int config_version = kCurrentConfigVersion;
     bool enabled = true;
     int backend = 0;            // 0=Auto (XInput/Steam -> SDL2 -> WinMM), 1=XInput, 2=SDL2, 3=WinMM
     int controller_index = 0;   // 0..3
@@ -139,9 +142,17 @@ struct RotulusConfig {
     float cursor_smoothing_ms = 12.0f;
     bool invert_y = false;
     bool clamp_to_client = true;
-    int client_margin_px = 2;
+    int client_margin_px = 0;
     bool locked_camera_mode = true;
-    bool right_stick_freelook_toggle = true;
+    bool start_in_free_cursor = false;
+    uint16_t free_cursor_toggle_vk = 120;  // F9
+    uint32_t free_cursor_toggle_buttons = kBtnLB | kBtnBack;
+    bool direct_camera_tie = true;
+    bool direct_camera_tie_continuous = false;
+    float direct_tie_deadzone_deg = 1.0f;
+    float camera_yaw_speed_deg = 180.0f;
+    bool invert_camera_x = false;
+    bool right_stick_freelook_toggle = false;
     uint16_t locked_camera_align_code = 'V';
     float locked_camera_settle_ms = 260.0f;
     float camera_turn_threshold = 0.15f;

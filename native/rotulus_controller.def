@@ -3,3 +3,4 @@ EXPORTS
     RotulusStart @1
     RotulusStop @2
     RotulusProbeController @3
+    RotulusOnFrame @4

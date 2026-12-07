@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <atomic>
 #include <cstddef>
 #include <string>
 
@@ -22,8 +23,10 @@ INIT_ONCE g_init_once = INIT_ONCE_STATIC_INIT;
 
 using RotulusStartFn = void(__stdcall*)(HMODULE);
 using RotulusStopFn = void(__stdcall*)();
+using RotulusOnFrameFn = void(__stdcall*)();
 
 RotulusStopFn g_rotulus_stop = nullptr;
+std::atomic<RotulusOnFrameFn> g_rotulus_on_frame{nullptr};
 
 std::wstring GetModuleDirectory(HMODULE mod) {
     wchar_t buf[MAX_PATH * 4] = {};
@@ -53,8 +56,10 @@ DWORD WINAPI ControllerLoaderThread(LPVOID) {
 
     auto start_fn = reinterpret_cast<RotulusStartFn>(GetProcAddress(ctrl, "RotulusStart"));
     auto stop_fn = reinterpret_cast<RotulusStopFn>(GetProcAddress(ctrl, "RotulusStop"));
+    auto on_frame_fn = reinterpret_cast<RotulusOnFrameFn>(GetProcAddress(ctrl, "RotulusOnFrame"));
     g_controller_module = ctrl;
     g_rotulus_stop = stop_fn;
+    g_rotulus_on_frame.store(on_frame_fn, std::memory_order_release);
 
     if (start_fn) {
         start_fn(g_self_module);
@@ -89,6 +94,16 @@ extern "C" void rotulus_proxy_ensure_loaded() {
     InitOnceExecuteOnce(&g_init_once, InitOpenGLProxyOnce, nullptr, nullptr);
 }
 
+extern "C" BOOL WINAPI rotulus_wglSwapBuffers(HDC hdc) {
+    rotulus_proxy_ensure_loaded();
+    if (RotulusOnFrameFn on_frame = g_rotulus_on_frame.load(std::memory_order_acquire)) {
+        on_frame();
+    }
+    using SwapBuffersFn = BOOL(WINAPI*)(HDC);
+    auto orig = reinterpret_cast<SwapBuffersFn>(g_orig_gl_procs[kWglSwapBuffersIndex]);
+    return orig ? orig(hdc) : FALSE;
+}
+
 extern "C" const char* __stdcall RotulusProxyInfo() {
     return "Rotulus opengl32 proxy v2.0";
 }
@@ -98,6 +113,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         g_self_module = hinstDLL;
         DisableThreadLibraryCalls(hinstDLL);
     } else if (fdwReason == DLL_PROCESS_DETACH && lpvReserved == nullptr) {
+        g_rotulus_on_frame.store(nullptr, std::memory_order_release);
         if (g_rotulus_stop) {
             g_rotulus_stop();
             g_rotulus_stop = nullptr;
